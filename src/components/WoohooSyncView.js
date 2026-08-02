@@ -17,6 +17,7 @@ const WoohooSyncView = ({ systemStatus, onSyncWoohoo, triggerToast }) => {
   // Sync Dialog state
   const [openSyncDialog, setOpenSyncDialog] = useState(false);
   const [skuInput, setSkuInput] = useState('');
+  const [providerSelect, setProviderSelect] = useState('1'); // '1' = Woohoo, '2' = Woohoo 2
   const [isSyncing, setIsSyncing] = useState(false);
 
   // Search query
@@ -57,16 +58,31 @@ const WoohooSyncView = ({ systemStatus, onSyncWoohoo, triggerToast }) => {
       return;
     }
 
+    const sku = skuInput.trim();
+    const isAlreadyAdded = syncedProducts.some(
+      (p) => p.sku && p.sku.toLowerCase() === sku.toLowerCase()
+    );
+
+    if (isAlreadyAdded) {
+      triggerToast('SKU already added', 'error');
+      return;
+    }
+
     setIsSyncing(true);
     try {
-      let token = localStorage.getItem('woohoo_bearer_token');
+      const provider = Number(providerSelect);
+      const tokenKey = provider === 2 ? 'woohoo2_bearer_token' : 'woohoo_bearer_token';
+      let token = localStorage.getItem(tokenKey);
       let productData = null;
       let success = false;
-      const sku = skuInput.trim();
 
       if (token) {
         try {
-          productData = await storeService.getWoohooProductBySku(sku, token);
+          if (provider === 2) {
+            productData = await storeService.getWoohoo2ProductBySku(sku, token);
+          } else {
+            productData = await storeService.getWoohooProductBySku(sku, token);
+          }
           success = true;
         } catch (err) {
           const isTokenRejected = err.status === 401 ||
@@ -76,25 +92,42 @@ const WoohooSyncView = ({ systemStatus, onSyncWoohoo, triggerToast }) => {
           if (!isTokenRejected) {
             throw err;
           }
-          console.warn('Woohoo bearer token rejected/expired. Regenerating...');
+          console.warn(`Woohoo ${provider} bearer token rejected/expired. Regenerating...`);
         }
       }
 
       if (!success) {
-        const codeRes = await storeService.generateWoohooCode();
-        if (!codeRes || !codeRes.success || !codeRes.result?.authorizationCode) {
-          throw new Error(codeRes?.message || 'Failed to generate authorization code');
-        }
-        const authCode = codeRes.result.authorizationCode;
+        if (provider === 2) {
+          const codeRes = await storeService.generateWoohoo2Code();
+          if (!codeRes || !codeRes.success || !codeRes.result?.authorizationCode) {
+            throw new Error(codeRes?.message || 'Failed to generate authorization code for Woohoo 2');
+          }
+          const authCode = codeRes.result.authorizationCode;
 
-        const tokenRes = await storeService.generateWoohooToken(authCode);
-        if (!tokenRes || !tokenRes.success || !tokenRes.result?.token) {
-          throw new Error(tokenRes?.message || 'Failed to exchange token');
-        }
-        const newToken = tokenRes.result.token;
-        localStorage.setItem('woohoo_bearer_token', newToken);
+          const tokenRes = await storeService.generateWoohoo2Token(authCode);
+          if (!tokenRes || !tokenRes.success || !tokenRes.result?.token) {
+            throw new Error(tokenRes?.message || 'Failed to exchange token for Woohoo 2');
+          }
+          const newToken = tokenRes.result.token;
+          localStorage.setItem(tokenKey, newToken);
 
-        productData = await storeService.getWoohooProductBySku(sku, newToken);
+          productData = await storeService.getWoohoo2ProductBySku(sku, newToken);
+        } else {
+          const codeRes = await storeService.generateWoohooCode();
+          if (!codeRes || !codeRes.success || !codeRes.result?.authorizationCode) {
+            throw new Error(codeRes?.message || 'Failed to generate authorization code for Woohoo 1');
+          }
+          const authCode = codeRes.result.authorizationCode;
+
+          const tokenRes = await storeService.generateWoohooToken(authCode);
+          if (!tokenRes || !tokenRes.success || !tokenRes.result?.token) {
+            throw new Error(tokenRes?.message || 'Failed to exchange token for Woohoo 1');
+          }
+          const newToken = tokenRes.result.token;
+          localStorage.setItem(tokenKey, newToken);
+
+          productData = await storeService.getWoohooProductBySku(sku, newToken);
+        }
       }
 
       triggerToast(`Product "${productData?.result?.name || sku}" synced successfully!`, 'success');
@@ -378,6 +411,21 @@ const WoohooSyncView = ({ systemStatus, onSyncWoohoo, triggerToast }) => {
                 <p className="text-xs text-slate-500 leading-relaxed font-medium">
                   Enter a gift card SKU to sync the product details.
                 </p>
+
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                    API Provider *
+                  </label>
+                  <select
+                    disabled={isSyncing}
+                    value={providerSelect}
+                    onChange={(e) => setProviderSelect(e.target.value)}
+                    className="w-full px-3.5 py-2 text-sm rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-primary focus:ring-2 focus:ring-primary/10 outline-none transition-all duration-200 text-slate-800"
+                  >
+                    <option value="1">Woohoo 1</option>
+                    <option value="2">Woohoo 2</option>
+                  </select>
+                </div>
 
                 <div className="flex flex-col gap-1.5">
                   <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">

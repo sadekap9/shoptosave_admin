@@ -269,6 +269,17 @@ export const storeService = {
   },
 
   /**
+   * Fetch Woohoo2 product catalog details by SKU (requires custom Woohoo2 Bearer Token)
+   */
+  async getWoohoo2ProductBySku(sku, woohooToken) {
+    return apiClient.get(`/woohoo2/catalog/products/${sku}`, {
+      headers: {
+        'Authorization': `Bearer ${woohooToken}`
+      }
+    });
+  },
+
+  /**
    * Generate Woohoo authorization code
    */
   async generateWoohooCode() {
@@ -276,10 +287,26 @@ export const storeService = {
   },
 
   /**
+   * Generate Woohoo2 authorization code
+   */
+  async generateWoohoo2Code() {
+    return apiClient.post('/woohoo2/auth/generate-code');
+  },
+
+  /**
    * Generate Woohoo bearer token using authorization code
    */
   async generateWoohooToken(authorizationCode) {
     return apiClient.post('/woohoo/auth/generate-token', {
+      authorizationCode
+    });
+  },
+
+  /**
+   * Generate Woohoo2 bearer token using authorization code
+   */
+  async generateWoohoo2Token(authorizationCode) {
+    return apiClient.post('/woohoo2/auth/generate-token', {
       authorizationCode
     });
   },
@@ -350,5 +377,36 @@ export const userService = {
    */
   async updateUserStatus(id, isActive) {
     return apiClient.patch(`/user/status/${id}`, { is_active: isActive });
+  }
+};
+
+export const orderService = {
+  /**
+   * Fetch paginated orders from backend (Admin only)
+   */
+  async getOrders(params = {}) {
+    const queryParams = new URLSearchParams();
+    Object.keys(params).forEach(key => {
+      if (params[key] !== undefined && params[key] !== null && params[key] !== '') {
+        queryParams.append(key, params[key]);
+      }
+    });
+    return apiClient.get(`/admin/orders?${queryParams.toString()}`);
+  }
+};
+
+export const disputeService = {
+  /**
+   * Fetch all disputes for admin (with pagination)
+   */
+  async getDisputes(page = 1, limit = 10) {
+    return apiClient.get(`/disputes/admin/list?page=${page}&limit=${limit}`);
+  },
+
+  /**
+   * Update dispute status
+   */
+  async updateDisputeStatus(disputeId, status) {
+    return apiClient.patch(`/disputes/${disputeId}/status`, { status: Number(status) });
   }
 };

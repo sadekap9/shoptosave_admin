@@ -7,8 +7,6 @@ import {
   Repeat,
   RefreshCw,
   Store,
-  IndianRupee,
-  Wallet,
   Search,
   Bell,
   LogOut,
@@ -19,7 +17,8 @@ import {
   ShieldCheck,
   Image,
   Tag,
-  PanelLeftClose
+  PanelLeftClose,
+  MessageSquare
 } from 'lucide-react';
 
 // Subcomponents import
@@ -37,6 +36,7 @@ import SubAdminsView from './components/SubAdminsView';
 import Login from './components/Login';
 import BannersView from './components/BannersView';
 import CouponsView from './components/CouponsView';
+import DisputesView from './components/DisputesView';
 
 // Services & Models import
 import authModel from './models/authModel';
@@ -272,6 +272,8 @@ function App() {
         return <GiftCardCatalogView triggerToast={triggerToast} />;
       case 'orders':
         return <OrdersView orders={orders} />;
+      case 'disputes':
+        return <DisputesView triggerToast={triggerToast} />;
       case 'sell-requests':
         return (
           <SellRequestsView
@@ -432,6 +434,7 @@ function App() {
               {renderNavItem('sell-requests', 'Sell Orders', Repeat)}
               {renderNavItem('users', 'User Accounts', Users, '1.2k', 'bg-[#F5F3FF] text-[#A855F7]')}
               {renderNavItem('sub-admins', 'Sub-Admins', ShieldCheck)}
+              {renderNavItem('disputes', 'Disputes', MessageSquare)}
             </ul>
           </div>
 
