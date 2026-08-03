@@ -410,3 +410,43 @@ export const disputeService = {
     return apiClient.patch(`/disputes/${disputeId}/status`, { status: Number(status) });
   }
 };
+
+export const sellGiftCardService = {
+  /**
+   * Fetch all sell gift card requests with filters, search, and pagination
+   */
+  async getSellRequests(params = {}) {
+    const queryParams = new URLSearchParams();
+    Object.keys(params).forEach(key => {
+      if (params[key] !== undefined && params[key] !== null && params[key] !== '') {
+        queryParams.append(key, params[key]);
+      }
+    });
+    return apiClient.get(`/admin/sell-gift-cards?${queryParams.toString()}`);
+  },
+
+  /**
+   * Fetch details of a specific request
+   */
+  async getRequestDetails(id) {
+    return apiClient.get(`/admin/sell-gift-cards/${id}`);
+  },
+
+  /**
+   * Approve sell request
+   */
+  async approveRequest(id, offeredAmount) {
+    return apiClient.patch(`/admin/sell-gift-cards/${id}/approve`, {
+      offered_amount: Number(offeredAmount)
+    });
+  },
+
+  /**
+   * Reject sell request
+   */
+  async rejectRequest(id, rejectionReason) {
+    return apiClient.patch(`/admin/sell-gift-cards/${id}/reject`, {
+      rejection_reason: rejectionReason
+    });
+  }
+};

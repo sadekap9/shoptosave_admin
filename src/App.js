@@ -275,13 +275,7 @@ function App() {
       case 'disputes':
         return <DisputesView triggerToast={triggerToast} />;
       case 'sell-requests':
-        return (
-          <SellRequestsView
-            sellRequests={sellRequests}
-            onApproveRequest={handleApproveRequest}
-            onRejectRequest={handleRejectRequest}
-          />
-        );
+        return <SellRequestsView triggerToast={triggerToast} />;
       case 'woohoo-sync':
         return (
           <WoohooSyncView
@@ -431,7 +425,7 @@ function App() {
             <ul className="space-y-1">
               {renderNavItem('dashboard', 'Dashboard', LayoutDashboard)}
               {renderNavItem('orders', 'Orders', ShoppingBag)}
-              {renderNavItem('sell-requests', 'Sell Orders', Repeat)}
+              {renderNavItem('sell-requests', 'Sell Gift Cards', Repeat)}
               {renderNavItem('users', 'User Accounts', Users, '1.2k', 'bg-[#F5F3FF] text-[#A855F7]')}
               {renderNavItem('sub-admins', 'Sub-Admins', ShieldCheck)}
               {renderNavItem('disputes', 'Disputes', MessageSquare)}
