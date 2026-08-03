@@ -17,6 +17,16 @@ import {
 } from 'lucide-react';
 import { sellGiftCardService, storeService, userService } from '../services/adminService';
 
+const getImageUrl = (imagePath) => {
+  if (!imagePath) return null;
+  if (imagePath.startsWith('http://') || imagePath.startsWith('https://')) {
+    return imagePath;
+  }
+  const baseHost = 'https://api.shoptosave.in';
+  const cleanPath = imagePath.startsWith('/') ? imagePath : `/${imagePath}`;
+  return `${baseHost}${cleanPath}`;
+};
+
 const SellRequestsView = ({ triggerToast }) => {
   const [requests, setRequests] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -26,19 +36,11 @@ const SellRequestsView = ({ triggerToast }) => {
 
   // Filters State
   const [search, setSearch] = useState('');
-  const [status, setStatus] = useState(''); // '' = All, 1 = Pending, 2 = Approved, 3 = Rejected
-  const [brand, setBrand] = useState('');
-  const [user, setUser] = useState('');
-  const [startDate, setStartDate] = useState('');
-  const [endDate, setEndDate] = useState('');
-
-  // Dropdown lists
-  const [brandsList, setBrandsList] = useState([]);
-  const [usersList, setUsersList] = useState([]);
 
   // Modal / Drawer State
   const [selectedReq, setSelectedReq] = useState(null);
   const [showDetailsDrawer, setShowDetailsDrawer] = useState(false);
+  const [loadingDetailsId, setLoadingDetailsId] = useState(null);
 
   // Actions Dialog State
   const [showApproveDialog, setShowApproveDialog] = useState(false);
@@ -95,28 +97,6 @@ const SellRequestsView = ({ triggerToast }) => {
     return cardAmt - (cardAmt * feePercent / 100);
   };
 
-  // Fetch filter metadata (brands and users)
-  const fetchMetadata = async () => {
-    try {
-      const [brandsRes, usersRes] = await Promise.all([
-        storeService.getGiftCards(1, 1000),
-        userService.getUsers()
-      ]);
-      
-      if (brandsRes?.success && brandsRes?.result?.data) {
-        const dataVal = brandsRes.result.data;
-        const fetchedBrands = Array.isArray(dataVal) ? dataVal : (dataVal.giftCards || []);
-        setBrandsList(fetchedBrands);
-      }
-      if (usersRes?.success && usersRes?.result) {
-        const usersData = usersRes.result.data || usersRes.result;
-        setUsersList(Array.isArray(usersData) ? usersData : []);
-      }
-    } catch (err) {
-      console.error('Error fetching filter metadata:', err);
-    }
-  };
-
   // Fetch Requests
   const fetchRequests = async () => {
     setLoading(true);
@@ -125,19 +105,14 @@ const SellRequestsView = ({ triggerToast }) => {
         page,
         limit: 10,
         search,
-        status,
-        brand,
-        user,
-        start_date: startDate,
-        end_date: endDate
       };
       const response = await sellGiftCardService.getSellRequests(params);
       if (response?.success && response?.result) {
         const fetchedData = response.result.data || [];
         setRequests(fetchedData);
         if (response.result.pagination) {
-          setTotalPages(response.result.pagination.totalPages || 1);
-          setTotalRequests(response.result.pagination.total || 0);
+          setTotalPages(response.result.pagination.total_pages || 1);
+          setTotalRequests(response.result.pagination.total_records || 0);
         }
 
         // Calculate stats
@@ -166,27 +141,33 @@ const SellRequestsView = ({ triggerToast }) => {
   };
 
   useEffect(() => {
-    fetchMetadata();
-  }, []);
-
-  useEffect(() => {
-    fetchRequests();
+    const delayDebounce = setTimeout(() => {
+      fetchRequests();
+    }, 300);
+    return () => clearTimeout(delayDebounce);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, status, brand, user, startDate, endDate]);
+  }, [page, search]);
 
-  const handleSearchSubmit = (e) => {
-    e.preventDefault();
-    setPage(1);
-    fetchRequests();
+  const handleViewDetails = async (req) => {
+    setLoadingDetailsId(req.id);
+    try {
+      const response = await sellGiftCardService.getRequestDetails(req.id);
+      if (response?.success && response?.result?.data) {
+        setSelectedReq(response.result.data);
+        setShowDetailsDrawer(true);
+      } else {
+        triggerToast('Failed to fetch request details', 'error');
+      }
+    } catch (err) {
+      console.error('Fetch request details error:', err);
+      triggerToast(err.message || 'Failed to fetch request details', 'error');
+    } finally {
+      setLoadingDetailsId(null);
+    }
   };
 
   const handleResetFilters = () => {
     setSearch('');
-    setStatus('');
-    setBrand('');
-    setUser('');
-    setStartDate('');
-    setEndDate('');
     setPage(1);
   };
 
@@ -347,118 +328,26 @@ const SellRequestsView = ({ triggerToast }) => {
         </div>
       </div>
 
-      {/* Advanced Filters Block */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-6 mb-6 shadow-xs">
-        <h3 className="text-xs font-bold text-slate-700 uppercase tracking-wider mb-4 flex items-center gap-2">
-          <Filter className="w-4.5 h-4.5 text-primary" />
-          Filter &amp; Search Ledger
-        </h3>
-        
-        <form onSubmit={handleSearchSubmit} className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
-            
-            {/* Search Bar */}
-            <div className="lg:col-span-2 relative">
-              <span className="text-[9px] font-bold text-slate-400 uppercase block mb-1">Search Keywords</span>
-              <div className="relative">
-                <input
-                  type="text"
-                  placeholder="Request ID, Customer, Brand..."
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  className="w-full bg-[#FAFAFC] border border-slate-200 rounded-xl py-2 pl-9 pr-3 text-xs font-bold text-slate-800 focus:outline-none focus:border-primary focus:bg-white transition-all shadow-2xs"
-                />
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
-              </div>
-            </div>
-
-            {/* Status Filter */}
-            <div>
-              <span className="text-[9px] font-bold text-slate-400 uppercase block mb-1">Status</span>
-              <select
-                value={status}
-                onChange={(e) => setStatus(e.target.value)}
-                className="w-full bg-[#FAFAFC] border border-slate-200 rounded-xl py-2 px-3 text-xs font-bold text-slate-800 focus:outline-none focus:border-primary focus:bg-white transition-all"
-              >
-                <option value="">All Statuses</option>
-                <option value="1">🟡 Pending</option>
-                <option value="2">🟢 Approved</option>
-                <option value="3">🔴 Rejected</option>
-              </select>
-            </div>
-
-            {/* Brand Filter */}
-            <div>
-              <span className="text-[9px] font-bold text-slate-400 uppercase block mb-1">Brand Catalog</span>
-              <select
-                value={brand}
-                onChange={(e) => setBrand(e.target.value)}
-                className="w-full bg-[#FAFAFC] border border-slate-200 rounded-xl py-2 px-3 text-xs font-bold text-slate-800 focus:outline-none focus:border-primary focus:bg-white transition-all"
-              >
-                <option value="">All Brands</option>
-                {brandsList.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.gift_card_name || b.brand_name || 'N/A'}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* User Filter */}
-            <div>
-              <span className="text-[9px] font-bold text-slate-400 uppercase block mb-1">Customer User</span>
-              <select
-                value={user}
-                onChange={(e) => setUser(e.target.value)}
-                className="w-full bg-[#FAFAFC] border border-slate-200 rounded-xl py-2 px-3 text-xs font-bold text-slate-800 focus:outline-none focus:border-primary focus:bg-white transition-all"
-              >
-                <option value="">All Users</option>
-                {usersList.map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.name || u.email}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Start Date */}
-            <div>
-              <span className="text-[9px] font-bold text-slate-400 uppercase block mb-1">Start Date</span>
-              <div className="relative">
-                <input
-                  type="date"
-                  value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
-                  className="w-full bg-[#FAFAFC] border border-slate-200 rounded-xl py-1.5 px-3 text-xs font-bold text-slate-800 focus:outline-none focus:border-primary focus:bg-white transition-all"
-                />
-              </div>
-            </div>
-
-          </div>
-
-          <div className="flex justify-between items-center flex-wrap gap-4 pt-2 border-t border-slate-100">
-            <div>
-              <span className="text-[10px] text-slate-400 font-bold">
-                Showing {requests.length} of {totalRequests} total requests matching filters.
-              </span>
-            </div>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={handleResetFilters}
-                className="px-4 py-2 text-xs font-bold text-slate-500 hover:text-slate-900 bg-slate-100 rounded-xl transition-all cursor-pointer"
-              >
-                Reset Filters
-              </button>
-              <button
-                type="submit"
-                className="px-5 py-2 text-xs font-bold text-white bg-primary hover:bg-primary-dark rounded-xl transition-all shadow-sm cursor-pointer"
-              >
-                Apply Filters
-              </button>
-            </div>
-          </div>
-        </form>
+      {/* Search Input Block */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-4 mb-6 shadow-xs">
+        <div className="relative">
+          <input
+            type="text"
+            placeholder="Search by customer name, brand, or amount..."
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+            }}
+            className="w-full bg-[#FAFAFC] border border-slate-200 rounded-xl py-3 pl-11 pr-4 text-xs font-bold text-slate-800 focus:outline-none focus:border-primary focus:bg-white transition-all shadow-2xs"
+          />
+          <Search className="w-4 h-4 text-slate-400 absolute left-4 top-3.5" />
+        </div>
+        <div className="mt-2.5 px-1 flex justify-between items-center text-[10px] text-slate-400 font-bold">
+          <span>
+            Showing {requests.length} of {totalRequests} total requests.
+          </span>
+        </div>
       </div>
 
       {/* Main Ledger Table */}
@@ -470,8 +359,6 @@ const SellRequestsView = ({ triggerToast }) => {
                 <th className="text-[11px] font-bold text-slate-500 uppercase tracking-wider px-5 py-3.5 pl-6">Request ID</th>
                 <th className="text-[11px] font-bold text-slate-500 uppercase tracking-wider px-5 py-3.5">Customer User</th>
                 <th className="text-[11px] font-bold text-slate-500 uppercase tracking-wider px-5 py-3.5">Brand</th>
-                <th className="text-[11px] font-bold text-slate-500 uppercase tracking-wider px-5 py-3.5">Card Number</th>
-                <th className="text-[11px] font-bold text-slate-500 uppercase tracking-wider px-5 py-3.5">PIN</th>
                 <th className="text-[11px] font-bold text-slate-500 uppercase tracking-wider px-5 py-3.5 text-right">Amount</th>
                 <th className="text-[11px] font-bold text-slate-500 uppercase tracking-wider px-5 py-3.5 text-center">Fee</th>
                 <th className="text-[11px] font-bold text-slate-500 uppercase tracking-wider px-5 py-3.5 text-right">Payout</th>
@@ -483,7 +370,7 @@ const SellRequestsView = ({ triggerToast }) => {
             <tbody className="divide-y divide-slate-100 text-xs font-semibold">
               {loading ? (
                 <tr>
-                  <td colSpan={11} className="py-24 text-center">
+                  <td colSpan={9} className="py-24 text-center">
                     <div className="flex flex-col items-center gap-2">
                       <Loader2 className="w-8 h-8 text-primary animate-spin" />
                       <span className="text-slate-400 font-bold">Loading sell requests...</span>
@@ -492,7 +379,7 @@ const SellRequestsView = ({ triggerToast }) => {
                 </tr>
               ) : requests.length === 0 ? (
                 <tr>
-                  <td colSpan={11} className="py-24 text-center">
+                  <td colSpan={9} className="py-24 text-center">
                     <div className="flex flex-col items-center gap-3">
                       <CheckSquare className="w-12 h-12 text-slate-300 opacity-50" />
                       <span className="text-slate-400 font-bold">No gift card sell-back requests found!</span>
@@ -504,7 +391,6 @@ const SellRequestsView = ({ triggerToast }) => {
                   const requestId = `SRQ-${req.id.toString().padStart(4, '0')}`;
                   const feePercent = getFeePercentage(req);
                   const payoutVal = getPayoutAmount(req);
-                  const showPin = !!showPins[req.id];
 
                   return (
                     <tr key={req.id} className="hover:bg-violet-50/10 transition-colors">
@@ -524,25 +410,6 @@ const SellRequestsView = ({ triggerToast }) => {
                       {/* Brand */}
                       <td className="px-5 py-4 whitespace-nowrap text-slate-700">
                         {req.brand_name}
-                      </td>
-
-                      {/* Card Number */}
-                      <td className="px-5 py-4 whitespace-nowrap font-mono text-[11px] text-slate-500">
-                        {maskCardNumber(req.card_number)}
-                      </td>
-
-                      {/* PIN */}
-                      <td className="px-5 py-4 whitespace-nowrap font-mono text-[11px] text-slate-500">
-                        <div className="flex items-center gap-1.5">
-                          <span>{showPin ? req.card_pin : '••••'}</span>
-                          <button
-                            type="button"
-                            onClick={() => togglePinVisibility(req.id)}
-                            className="p-1 rounded hover:bg-slate-100 text-slate-450 hover:text-slate-800 transition-colors"
-                          >
-                            {showPin ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                          </button>
-                        </div>
                       </td>
 
                       {/* Amount */}
@@ -575,15 +442,17 @@ const SellRequestsView = ({ triggerToast }) => {
                         <div className="flex justify-center items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={() => {
-                              setSelectedReq(req);
-                              setShowDetailsDrawer(true);
-                            }}
-                            className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold transition-all flex items-center justify-center gap-1 cursor-pointer"
+                            disabled={loadingDetailsId !== null}
+                            onClick={() => handleViewDetails(req)}
+                            className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold transition-all flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
                             title="View Full Credentials & logs"
                           >
-                            <Eye className="w-3.5 h-3.5" />
-                            <span>View</span>
+                            {loadingDetailsId === req.id ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Eye className="w-3.5 h-3.5" />
+                            )}
+                            <span>{loadingDetailsId === req.id ? 'Loading...' : 'View'}</span>
                           </button>
 
                           {req.status === 1 && (
@@ -617,7 +486,7 @@ const SellRequestsView = ({ triggerToast }) => {
         </div>
 
         {/* Pagination Controls */}
-        {!loading && totalPages > 1 && (
+        {!loading && requests.length > 0 && (
           <div className="p-4 border-t border-slate-100 bg-[#F8FAFC] flex items-center justify-between flex-wrap gap-4">
             <span className="text-xs font-semibold text-slate-500">
               Page {page} of {totalPages} ({totalRequests} total submissions)
@@ -699,17 +568,32 @@ const SellRequestsView = ({ triggerToast }) => {
                   Voucher Credentials &amp; Financials
                 </h4>
                 <div className="bg-slate-50 border border-slate-100 rounded-2xl p-4 space-y-3 text-xs font-semibold">
-                  <div className="flex justify-between">
+                  <div className="flex justify-between items-center">
                     <span className="text-slate-400">Gift Card Brand:</span>
-                    <span className="text-slate-800 font-bold">{selectedReq.brand_name}</span>
+                    <div className="flex items-center gap-2">
+                      {selectedReq.brand_image && (
+                        <img
+                          src={getImageUrl(selectedReq.brand_image)}
+                          alt={selectedReq.brand_name}
+                          className="w-6 h-6 rounded-md object-cover border border-slate-200"
+                        />
+                      )}
+                      <span className="text-slate-800 font-bold">{selectedReq.brand_name}</span>
+                    </div>
                   </div>
+                  {selectedReq.gift_card_name && (
+                    <div className="flex justify-between">
+                      <span className="text-slate-400">Voucher Product:</span>
+                      <span className="text-slate-800 font-bold">{selectedReq.gift_card_name}</span>
+                    </div>
+                  )}
                   <div className="flex justify-between items-center">
                     <span className="text-slate-400">Card Number:</span>
-                    <span className="font-mono text-[11px] text-slate-850 font-bold">{selectedReq.card_number}</span>
+                    <span className="font-mono text-[11px] text-slate-850 font-bold">{selectedReq.card_number || 'N/A'}</span>
                   </div>
                   <div className="flex justify-between items-center">
                     <span className="text-slate-400">Security PIN:</span>
-                    <span className="font-mono text-[11px] text-[#8B5CF6] font-extrabold">{selectedReq.card_pin}</span>
+                    <span className="font-mono text-[11px] text-[#8B5CF6] font-extrabold">{selectedReq.card_pin || 'N/A'}</span>
                   </div>
                   
                   <div className="border-t border-slate-200/50 my-1" />
