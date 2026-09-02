@@ -28,6 +28,26 @@ const OrdersView = ({ orders: mockOrders }) => {
     failedCount: 0,
     totalVolume: 0
   });
+  const [fetchingDetailId, setFetchingDetailId] = useState(null);
+
+  const handleViewOrder = async (orderId) => {
+    setFetchingDetailId(orderId);
+    try {
+      const res = await orderService.getOrderById(orderId);
+      if (res && res.success && res.result && res.result.data) {
+        setSelectedOrder(res.result.data);
+      } else {
+        const fallback = ordersList.find(o => o.id === orderId);
+        if (fallback) setSelectedOrder(fallback);
+      }
+    } catch (err) {
+      console.error('Fetch order detail error:', err);
+      const fallback = ordersList.find(o => o.id === orderId);
+      if (fallback) setSelectedOrder(fallback);
+    } finally {
+      setFetchingDetailId(null);
+    }
+  };
 
   const fetchOrders = async () => {
     setLoading(true);
@@ -286,6 +306,14 @@ const OrdersView = ({ orders: mockOrders }) => {
                     <span className="font-mono font-bold text-slate-800">{selectedOrder.woohoo_order_id}</span>
                   </div>
                 )}
+                {selectedOrder.failure_reason && (
+                  <div className="pt-2 border-t border-slate-100">
+                    <span className="text-[10px] font-bold text-red-500 uppercase tracking-wider block mb-1">Failure Reason</span>
+                    <p className="text-xs font-medium text-red-600 bg-red-50 border border-red-200/50 p-2.5 rounded-lg">
+                      {selectedOrder.failure_reason}
+                    </p>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -533,11 +561,16 @@ const OrdersView = ({ orders: mockOrders }) => {
                       </td>
                       <td className="px-4 py-4 text-center pr-6 whitespace-nowrap">
                         <button
-                          onClick={() => setSelectedOrder(order)}
-                          className="p-1.5 bg-primary/5 text-primary hover:bg-primary hover:text-white rounded-lg transition-colors cursor-pointer"
+                          onClick={() => handleViewOrder(order.id)}
+                          disabled={fetchingDetailId === order.id}
+                          className="p-1.5 bg-primary/5 text-primary hover:bg-primary hover:text-white rounded-lg transition-colors cursor-pointer disabled:opacity-50"
                           title="View Details"
                         >
-                          <Eye className="w-4 h-4" />
+                          {fetchingDetailId === order.id ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <Eye className="w-4 h-4" />
+                          )}
                         </button>
                       </td>
                     </tr>

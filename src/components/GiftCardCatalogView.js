@@ -2,13 +2,9 @@ import React, { useState, useEffect } from 'react';
 import { storeService } from '../services/adminService';
 import {
   Tag,
-  ChevronRight,
   ShoppingBag,
-  Coins,
-  Info,
   Eye,
   ArrowRight,
-  BookOpen,
   FileText,
   Gift,
   ArrowLeft,

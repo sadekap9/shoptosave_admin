@@ -3,19 +3,14 @@ import {
   Check,
   X,
   Eye,
-  EyeOff,
-  Info,
   ChevronRight,
   Gavel,
   Coins,
   CheckSquare,
   Search,
-  Filter,
-  Calendar,
-  Loader2,
-  XCircle
+  Loader2
 } from 'lucide-react';
-import { sellGiftCardService, storeService, userService } from '../services/adminService';
+import { sellGiftCardService } from '../services/adminService';
 
 const getImageUrl = (imagePath) => {
   if (!imagePath) return null;

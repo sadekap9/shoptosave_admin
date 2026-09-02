@@ -392,6 +392,13 @@ export const orderService = {
       }
     });
     return apiClient.get(`/admin/orders?${queryParams.toString()}`);
+  },
+
+  /**
+   * Fetch full order details by ID (Admin only)
+   */
+  async getOrderById(id) {
+    return apiClient.get(`/admin/order/${id}`);
   }
 };
 
@@ -422,21 +429,21 @@ export const sellGiftCardService = {
         queryParams.append(key, params[key]);
       }
     });
-    return apiClient.get(`/admin/sell-gift-card?${queryParams.toString()}`);
+    return apiClient.get(`/admin/sell-gift-cards?${queryParams.toString()}`);
   },
 
   /**
    * Fetch details of a specific request
    */
   async getRequestDetails(id) {
-    return apiClient.get(`/admin/sell-gift-card/${id}`);
+    return apiClient.get(`/admin/sell-gift-cards/${id}`);
   },
 
   /**
    * Approve sell request
    */
   async approveRequest(id, offeredAmount) {
-    return apiClient.patch(`/admin/sell-gift-card/${id}/approve`, {
+    return apiClient.patch(`/admin/sell-gift-cards/${id}/approve`, {
       offered_amount: Number(offeredAmount)
     });
   },
@@ -445,7 +452,7 @@ export const sellGiftCardService = {
    * Reject sell request
    */
   async rejectRequest(id, rejectionReason) {
-    return apiClient.patch(`/admin/sell-gift-card/${id}/reject`, {
+    return apiClient.patch(`/admin/sell-gift-cards/${id}/reject`, {
       rejection_reason: rejectionReason
     });
   }

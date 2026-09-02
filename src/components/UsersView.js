@@ -2,7 +2,6 @@ import React, { useState, useEffect } from 'react';
 import { userService } from '../services/adminService';
 import {
   Search,
-  Edit3,
   CheckCircle2,
   Ban,
   Users,
