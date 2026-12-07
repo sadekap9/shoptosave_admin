@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { categoryService } from '../services/adminService';
+import PaginationControls from './PaginationControls';
 import {
   Search,
   Plus,
@@ -58,6 +59,8 @@ const CategoriesView = ({ triggerToast }) => {
   const [categories, setCategories] = useState([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
+  const [currentPage, setCurrentPage] = useState(1);
+  const [itemsPerPage, setItemsPerPage] = useState(20);
 
   // Dialog States
   const [openAddDialog, setOpenAddDialog] = useState(false);
@@ -200,6 +203,10 @@ const CategoriesView = ({ triggerToast }) => {
     }
   };
 
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchTerm, statusFilter]);
+
   const filteredCategories = categories.filter((category) => {
     const matchesSearch =
       category.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -208,6 +215,9 @@ const CategoriesView = ({ triggerToast }) => {
 
     return matchesSearch && matchesStatus;
   });
+
+  const startIndex = (currentPage - 1) * itemsPerPage;
+  const paginatedCategories = filteredCategories.slice(startIndex, startIndex + itemsPerPage);
 
   return (
     <div className="w-full max-w-full box-border animate-fadeIn">
@@ -276,7 +286,7 @@ const CategoriesView = ({ triggerToast }) => {
                   </td>
                 </tr>
               ) : (
-                filteredCategories.map((category) => {
+                paginatedCategories.map((category) => {
                   const isActive = category.status === 'Active';
                   return (
                     <tr
@@ -345,6 +355,22 @@ const CategoriesView = ({ triggerToast }) => {
             </tbody>
           </table>
         </div>
+
+        <PaginationControls
+          totalItems={filteredCategories.length}
+          currentPage={currentPage}
+          itemsPerPage={itemsPerPage}
+          onPageChange={setCurrentPage}
+          onItemsPerPageChange={(newLimit) => {
+            setItemsPerPage(newLimit);
+            setCurrentPage(1);
+          }}
+          onShowMore={() => {
+            setItemsPerPage(currentPage * itemsPerPage + 20);
+            setCurrentPage(1);
+          }}
+          itemLabel="categories"
+        />
       </div>
 
       {/* DIALOG 1: Add Category */}

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { storeService } from '../services/adminService';
+import PaginationControls from './PaginationControls';
 import {
   RefreshCw,
   Search,
@@ -25,7 +26,7 @@ const WoohooSyncView = ({ systemStatus, onSyncWoohoo, triggerToast }) => {
 
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 10;
+  const [itemsPerPage, setItemsPerPage] = useState(20);
 
   const loadData = async () => {
     setLoadingProducts(true);
@@ -155,7 +156,6 @@ const WoohooSyncView = ({ systemStatus, onSyncWoohoo, triggerToast }) => {
     return nameMatch || skuMatch;
   });
 
-  const totalPages = Math.ceil(filteredProducts.length / itemsPerPage);
   const startIndex = (currentPage - 1) * itemsPerPage;
   const paginatedProducts = filteredProducts.slice(startIndex, startIndex + itemsPerPage);
 
@@ -347,48 +347,21 @@ const WoohooSyncView = ({ systemStatus, onSyncWoohoo, triggerToast }) => {
         </div>
 
         {/* Pagination Row */}
-        {filteredProducts.length > 0 && (
-          <div className="px-6 py-4 border-t border-slate-100 bg-[#F8FAFC]/50 flex items-center justify-between flex-wrap gap-3">
-            <span className="text-xs font-semibold text-slate-500">
-              Showing <span className="font-extrabold text-slate-800">{Math.min(startIndex + 1, filteredProducts.length)}</span> to <span className="font-extrabold text-slate-800">{Math.min(startIndex + itemsPerPage, filteredProducts.length)}</span> of <span className="font-extrabold text-slate-800">{filteredProducts.length}</span> listings
-            </span>
-
-            {totalPages > 1 && (
-              <div className="flex items-center gap-1">
-                <button
-                  onClick={() => setCurrentPage(prev => Math.max(prev - 1, 1))}
-                  disabled={currentPage === 1}
-                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-650 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
-                >
-                  Previous
-                </button>
-                {[...Array(totalPages)].map((_, i) => {
-                  const pageNum = i + 1;
-                  return (
-                    <button
-                      key={pageNum}
-                      onClick={() => setCurrentPage(pageNum)}
-                      className={`w-8 h-8 rounded-lg text-xs font-extrabold transition-all ${
-                        currentPage === pageNum
-                          ? 'bg-primary text-white shadow-sm'
-                          : 'border border-slate-200 text-slate-650 hover:bg-slate-50'
-                      }`}
-                    >
-                      {pageNum}
-                    </button>
-                  );
-                })}
-                <button
-                  onClick={() => setCurrentPage(prev => Math.min(prev + 1, totalPages))}
-                  disabled={currentPage === totalPages}
-                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-650 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
-                >
-                  Next
-                </button>
-              </div>
-            )}
-          </div>
-        )}
+        <PaginationControls
+          totalItems={filteredProducts.length}
+          currentPage={currentPage}
+          itemsPerPage={itemsPerPage}
+          onPageChange={setCurrentPage}
+          onItemsPerPageChange={(newLimit) => {
+            setItemsPerPage(newLimit);
+            setCurrentPage(1);
+          }}
+          onShowMore={() => {
+            setItemsPerPage(currentPage * itemsPerPage + 20);
+            setCurrentPage(1);
+          }}
+          itemLabel="listings"
+        />
       </div>
 
       {/* Sync Dialog */}

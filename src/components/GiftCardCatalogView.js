@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { storeService } from '../services/adminService';
+import PaginationControls from './PaginationControls';
 import {
   Tag,
   ShoppingBag,
@@ -55,6 +56,8 @@ const GiftCardCatalogView = ({ triggerToast }) => {
   const [catalog, setCatalog] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [activeTab, setActiveTab] = useState(0); // 0 = Buy Catalog, 1 = Sell Catalog
+  const [currentPage, setCurrentPage] = useState(1);
+  const [itemsPerPage, setItemsPerPage] = useState(20);
 
   const [selectedCard, setSelectedCard] = useState(null);
   const [openDeleteDialog, setOpenDeleteDialog] = useState(false);
@@ -208,10 +211,17 @@ const GiftCardCatalogView = ({ triggerToast }) => {
     }
   };
 
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [activeTab]);
+
   const filteredCatalog = catalog.filter((card) => {
     const matchesTab = activeTab === 0 ? card.allowBuy : card.allowSell;
     return matchesTab;
   });
+
+  const startIndex = (currentPage - 1) * itemsPerPage;
+  const paginatedCatalog = filteredCatalog.slice(startIndex, startIndex + itemsPerPage);
 
   if (isLoading) {
     return (
@@ -452,7 +462,7 @@ const GiftCardCatalogView = ({ triggerToast }) => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredCatalog.map((card) => {
+                {paginatedCatalog.map((card) => {
                   const isLive = card.status === 'Active';
                   return (
                     <tr
@@ -608,6 +618,24 @@ const GiftCardCatalogView = ({ triggerToast }) => {
               </tbody>
             </table>
           </div>
+        )}
+
+        {filteredCatalog.length > 0 && (
+          <PaginationControls
+            totalItems={filteredCatalog.length}
+            currentPage={currentPage}
+            itemsPerPage={itemsPerPage}
+            onPageChange={setCurrentPage}
+            onItemsPerPageChange={(newLimit) => {
+              setItemsPerPage(newLimit);
+              setCurrentPage(1);
+            }}
+            onShowMore={() => {
+              setItemsPerPage(currentPage * itemsPerPage + 20);
+              setCurrentPage(1);
+            }}
+            itemLabel="gift cards"
+          />
         )}
       </div>
 

@@ -4,8 +4,8 @@ export const bannerService = {
   /**
    * Fetch all banners from the backend
    */
-  async getBanners() {
-    return apiClient.get('/banners/list');
+  async getBanners(page = 1, limit = 1000) {
+    return apiClient.get(`/banners/list?page=${page}&limit=${limit}`);
   },
 
   /**
@@ -36,8 +36,8 @@ export const categoryService = {
   /**
    * Fetch categories from backend
    */
-  async getCategories() {
-    return apiClient.get('/store-categories/admin/list');
+  async getCategories(page = 1, limit = 1000) {
+    return apiClient.get(`/store-categories/admin/list?page=${page}&limit=${limit}`);
   },
 
   /**
@@ -217,15 +217,15 @@ export const storeService = {
   /**
    * Get synced products/vouchers from Woohoo
    */
-  async getSyncedProducts() {
-    return apiClient.get('/woohoo/products');
+  async getSyncedProducts(page = 1, limit = 5000) {
+    return apiClient.get(`/woohoo/products?page=${page}&limit=${limit}`);
   },
 
   /**
    * Get mapped vouchers/gift cards for a store
    */
-  async getStoreVouchers(storeId) {
-    return apiClient.get(`/gift-cards/store/${storeId}`);
+  async getStoreVouchers(storeId, page = 1, limit = 1000) {
+    return apiClient.get(`/gift-cards/store/${storeId}?page=${page}&limit=${limit}`);
   },
 
   /**
@@ -323,8 +323,8 @@ export const subadminService = {
   /**
    * Fetch sub-admins list from backend
    */
-  async getSubAdmins() {
-    return apiClient.get('/sub-admin/list');
+  async getSubAdmins(page = 1, limit = 1000) {
+    return apiClient.get(`/sub-admin/list?page=${page}&limit=${limit}`);
   },
 
   /**
@@ -368,8 +368,8 @@ export const userService = {
   /**
    * Fetch all users from backend
    */
-  async getUsers() {
-    return apiClient.get('/user/get-all');
+  async getUsers(page = 1, limit = 5000) {
+    return apiClient.get(`/user/get-all?page=${page}&limit=${limit}`);
   },
 
   /**
