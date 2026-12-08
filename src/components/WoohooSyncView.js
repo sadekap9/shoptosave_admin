@@ -13,7 +13,8 @@ import {
   CheckCircle2,
   AlertTriangle,
   Upload,
-  FileText
+  FileText,
+  Download
 } from 'lucide-react';
 
 const SKU_HEADER_NAMES = new Set(['sku', 'sku code', 'sku_code', 'skus', 'product sku', 'product_sku']);
@@ -202,6 +203,34 @@ const WoohooSyncView = ({ systemStatus, onSyncWoohoo, triggerToast }) => {
     } finally {
       e.target.value = '';
     }
+  };
+
+  const handleExportSkus = () => {
+    const rows = [
+      ['SKU', 'Product Name'],
+      ...(syncedProducts.length > 0
+        ? syncedProducts.map((p) => [p.sku || '', p.name || ''])
+        : [['EGCGBAB001', 'Example Gift Card']])
+    ];
+    const worksheet = XLSX.utils.aoa_to_sheet(rows);
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'SKUs');
+    XLSX.writeFile(workbook, 'woohoo_skus.xlsx');
+    triggerToast(
+      syncedProducts.length > 0
+        ? `Exported ${syncedProducts.length} SKUs to woohoo_skus.xlsx`
+        : 'Exported sample SKU sheet (woohoo_skus.xlsx)',
+      'success'
+    );
+  };
+
+  const openSyncModal = (mode) => {
+    setSyncMode(mode);
+    setSyncResults([]);
+    setSyncSummary(null);
+    setExcelSkus([]);
+    setExcelFileName('');
+    setOpenSyncDialog(true);
   };
 
   const handleDownloadSampleExcel = () => {
@@ -473,19 +502,32 @@ const WoohooSyncView = ({ systemStatus, onSyncWoohoo, triggerToast }) => {
             />
           </div>
 
-          <button
-            onClick={() => {
-              setSyncResults([]);
-              setSyncSummary(null);
-              setExcelSkus([]);
-              setExcelFileName('');
-              setOpenSyncDialog(true);
-            }}
-            className="flex items-center justify-center gap-2 text-white bg-gradient-to-r from-primary to-secondary hover:from-[#7C3AED] hover:to-[#8B5CF6] px-5 py-2.5 text-xs font-bold rounded-xl transition-all shadow-[0_4px_14px_rgba(109,40,217,0.25)] active:scale-95 duration-200"
-          >
-            <RefreshCw className="w-4 h-4" />
-            Sync New Gift Card
-          </button>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={handleExportSkus}
+              className="flex items-center justify-center gap-2 border border-slate-200 hover:border-[#6D28D9] hover:bg-[#F5F3FF] hover:text-[#6D28D9] text-slate-600 px-4 py-2.5 text-xs font-bold rounded-xl transition-all"
+            >
+              <Download className="w-4 h-4" />
+              Export SKUs
+            </button>
+            <button
+              type="button"
+              onClick={() => openSyncModal('excel')}
+              className="flex items-center justify-center gap-2 border border-primary/30 bg-primary/5 text-primary hover:bg-primary hover:text-white px-4 py-2.5 text-xs font-bold rounded-xl transition-all"
+            >
+              <Upload className="w-4 h-4" />
+              Import Excel
+            </button>
+            <button
+              type="button"
+              onClick={() => openSyncModal('single')}
+              className="flex items-center justify-center gap-2 text-white bg-gradient-to-r from-primary to-secondary hover:from-[#7C3AED] hover:to-[#8B5CF6] px-5 py-2.5 text-xs font-bold rounded-xl transition-all shadow-[0_4px_14px_rgba(109,40,217,0.25)] active:scale-95 duration-200"
+            >
+              <RefreshCw className="w-4 h-4" />
+              Sync New Gift Card
+            </button>
+          </div>
         </div>
 
         {/* Synced Table */}

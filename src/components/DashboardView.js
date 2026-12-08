@@ -189,22 +189,6 @@ const DashboardView = ({
             Shop2Save · Enterprise Console · {new Date().toLocaleDateString('en-IN', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
           </p>
         </div>
-        <div className="flex gap-3 flex-shrink-0">
-          <button
-            onClick={() => triggerToast('Generating export report...', 'info')}
-            className="flex items-center gap-2 border border-slate-200 hover:border-[#6D28D9] hover:bg-[#F5F3FF] hover:text-[#6D28D9] text-slate-600 px-4 py-2 text-xs font-bold rounded-lg transition-all"
-          >
-            <Download className="w-3.5 h-3.5" />
-            Export
-          </button>
-          <button
-            onClick={onSyncWoohoo}
-            className="flex items-center gap-2 text-white bg-gradient-to-r from-primary to-secondary hover:from-[#7C3AED] hover:to-[#8B5CF6] px-4 py-2 text-xs font-bold rounded-lg transition-all shadow-[0_4px_14px_rgba(109,40,217,0.25)]"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            Sync Woohoo
-          </button>
-        </div>
       </div>
 
       {/* ── KPI ROW ────────────────────────────────────────────── */}
