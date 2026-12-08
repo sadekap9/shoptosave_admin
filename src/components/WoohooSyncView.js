@@ -8,8 +8,32 @@ import {
   ChevronRight,
   Wifi,
   Cpu,
-  X
+  X,
+  CheckCircle2,
+  AlertTriangle
 } from 'lucide-react';
+
+/**
+ * Parse pasted SKUs separated by newlines, commas, semicolons, or whitespace,
+ * deduplicating case-insensitively while preserving order.
+ */
+const parseSkuInput = (rawInput) => {
+  const tokens = rawInput
+    .split(/[\r\n,;\s]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const seen = new Set();
+  const unique = [];
+  for (const sku of tokens) {
+    const key = sku.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      unique.push(sku);
+    }
+  }
+  return unique;
+};
 
 const WoohooSyncView = ({ systemStatus, onSyncWoohoo, triggerToast }) => {
   const [syncedProducts, setSyncedProducts] = useState([]);
@@ -20,6 +44,8 @@ const WoohooSyncView = ({ systemStatus, onSyncWoohoo, triggerToast }) => {
   const [skuInput, setSkuInput] = useState('');
   const [providerSelect, setProviderSelect] = useState('1'); // '1' = Woohoo, '2' = Woohoo 2
   const [isSyncing, setIsSyncing] = useState(false);
+  const [syncResults, setSyncResults] = useState([]);
+  const [syncSummary, setSyncSummary] = useState(null);
 
   // Search query
   const [searchQuery, setSearchQuery] = useState('');
@@ -52,103 +78,202 @@ const WoohooSyncView = ({ systemStatus, onSyncWoohoo, triggerToast }) => {
     setCurrentPage(1);
   }, [searchQuery]);
 
+  const regenerateProviderToken = async (provider, tokenKey) => {
+    if (provider === 2) {
+      const codeRes = await storeService.generateWoohoo2Code();
+      if (!codeRes || !codeRes.success || !codeRes.result?.authorizationCode) {
+        throw new Error(codeRes?.message || 'Failed to generate authorization code for Woohoo 2');
+      }
+      const tokenRes = await storeService.generateWoohoo2Token(codeRes.result.authorizationCode);
+      if (!tokenRes || !tokenRes.success || !tokenRes.result?.token) {
+        throw new Error(tokenRes?.message || 'Failed to exchange token for Woohoo 2');
+      }
+      localStorage.setItem(tokenKey, tokenRes.result.token);
+      return tokenRes.result.token;
+    }
+
+    const codeRes = await storeService.generateWoohooCode();
+    if (!codeRes || !codeRes.success || !codeRes.result?.authorizationCode) {
+      throw new Error(codeRes?.message || 'Failed to generate authorization code for Woohoo 1');
+    }
+    const tokenRes = await storeService.generateWoohooToken(codeRes.result.authorizationCode);
+    if (!tokenRes || !tokenRes.success || !tokenRes.result?.token) {
+      throw new Error(tokenRes?.message || 'Failed to exchange token for Woohoo 1');
+    }
+    localStorage.setItem(tokenKey, tokenRes.result.token);
+    return tokenRes.result.token;
+  };
+
+  const syncSingleSkuWithToken = async (sku, provider, tokenKey, currentToken) => {
+    let activeToken = currentToken;
+    const callApi = (tok) =>
+      provider === 2
+        ? storeService.getWoohoo2ProductBySku(sku, tok)
+        : storeService.getWoohooProductBySku(sku, tok);
+
+    if (activeToken) {
+      try {
+        const productData = await callApi(activeToken);
+        return { productData, token: activeToken };
+      } catch (err) {
+        const isTokenRejected =
+          err.status === 401 ||
+          (err.data && err.data.message && err.data.message.includes('token_rejected')) ||
+          (err.message && err.message.includes('token_rejected'));
+
+        if (!isTokenRejected) {
+          throw err;
+        }
+        console.warn(`Woohoo ${provider} bearer token rejected/expired. Regenerating...`);
+      }
+    }
+
+    activeToken = await regenerateProviderToken(provider, tokenKey);
+    const productData = await callApi(activeToken);
+    return { productData, token: activeToken };
+  };
+
+  const resetSyncDialog = () => {
+    setSkuInput('');
+    setSyncResults([]);
+    setSyncSummary(null);
+    setOpenSyncDialog(false);
+  };
+
   const handleSyncSubmit = async (e) => {
     e.preventDefault();
-    if (!skuInput.trim()) {
-      triggerToast('Please enter a valid SKU', 'warning');
+    const skus = parseSkuInput(skuInput);
+    if (skus.length === 0) {
+      triggerToast('Please enter or paste at least one valid SKU', 'warning');
       return;
     }
 
-    const sku = skuInput.trim();
-    const isAlreadyAdded = syncedProducts.some(
-      (p) => p.sku && p.sku.toLowerCase() === sku.toLowerCase()
+    const existingSkuSet = new Set(
+      syncedProducts.map((p) => p.sku?.toLowerCase()).filter(Boolean)
     );
 
-    if (isAlreadyAdded) {
-      triggerToast('SKU already added', 'error');
-      return;
-    }
-
+    const initialResults = skus.map((sku) => ({
+      sku,
+      status: 'pending',
+      message: 'Waiting...'
+    }));
+    setSyncResults(initialResults);
+    setSyncSummary(null);
     setIsSyncing(true);
+
+    const provider = Number(providerSelect);
+    const tokenKey = provider === 2 ? 'woohoo2_bearer_token' : 'woohoo_bearer_token';
+    let token = localStorage.getItem(tokenKey);
+
+    let successCount = 0;
+    let skippedCount = 0;
+    let failedCount = 0;
+
     try {
-      const provider = Number(providerSelect);
-      const tokenKey = provider === 2 ? 'woohoo2_bearer_token' : 'woohoo_bearer_token';
-      let token = localStorage.getItem(tokenKey);
-      let productData = null;
-      let success = false;
+      for (let i = 0; i < skus.length; i++) {
+        const sku = skus[i];
 
-      if (token) {
+        if (existingSkuSet.has(sku.toLowerCase())) {
+          skippedCount++;
+          setSyncResults((prev) =>
+            prev.map((item, idx) =>
+              idx === i
+                ? { ...item, status: 'skipped', message: 'Already synced' }
+                : item
+            )
+          );
+          continue;
+        }
+
+        setSyncResults((prev) =>
+          prev.map((item, idx) =>
+            idx === i
+              ? { ...item, status: 'syncing', message: 'Syncing...' }
+              : item
+          )
+        );
+
         try {
-          if (provider === 2) {
-            productData = await storeService.getWoohoo2ProductBySku(sku, token);
-          } else {
-            productData = await storeService.getWoohooProductBySku(sku, token);
-          }
-          success = true;
+          const res = await syncSingleSkuWithToken(sku, provider, tokenKey, token);
+          token = res.token;
+          existingSkuSet.add(sku.toLowerCase());
+          successCount++;
+
+          const productName = res.productData?.result?.name || sku;
+          setSyncResults((prev) =>
+            prev.map((item, idx) =>
+              idx === i
+                ? { ...item, status: 'success', message: productName }
+                : item
+            )
+          );
         } catch (err) {
-          const isTokenRejected = err.status === 401 ||
-                                  (err.data && err.data.message && err.data.message.includes('token_rejected')) ||
-                                  (err.message && err.message.includes('token_rejected'));
-
-          if (!isTokenRejected) {
-            throw err;
+          if (err.status === 409 || err.data?.alreadyExists) {
+            existingSkuSet.add(sku.toLowerCase());
+            skippedCount++;
+            setSyncResults((prev) =>
+              prev.map((item, idx) =>
+                idx === i
+                  ? { ...item, status: 'skipped', message: 'Already synced' }
+                  : item
+              )
+            );
+          } else {
+            failedCount++;
+            const errorMsg =
+              err.data?.message || err.message || 'Failed to sync SKU';
+            setSyncResults((prev) =>
+              prev.map((item, idx) =>
+                idx === i
+                  ? { ...item, status: 'error', message: errorMsg }
+                  : item
+              )
+            );
           }
-          console.warn(`Woohoo ${provider} bearer token rejected/expired. Regenerating...`);
         }
       }
 
-      if (!success) {
-        if (provider === 2) {
-          const codeRes = await storeService.generateWoohoo2Code();
-          if (!codeRes || !codeRes.success || !codeRes.result?.authorizationCode) {
-            throw new Error(codeRes?.message || 'Failed to generate authorization code for Woohoo 2');
-          }
-          const authCode = codeRes.result.authorizationCode;
+      setSyncSummary({
+        total: skus.length,
+        success: successCount,
+        skipped: skippedCount,
+        failed: failedCount
+      });
 
-          const tokenRes = await storeService.generateWoohoo2Token(authCode);
-          if (!tokenRes || !tokenRes.success || !tokenRes.result?.token) {
-            throw new Error(tokenRes?.message || 'Failed to exchange token for Woohoo 2');
-          }
-          const newToken = tokenRes.result.token;
-          localStorage.setItem(tokenKey, newToken);
+      if (successCount > 0) {
+        onSyncWoohoo();
+        await loadData();
+      }
 
-          productData = await storeService.getWoohoo2ProductBySku(sku, newToken);
+      if (skus.length === 1) {
+        if (successCount === 1) {
+          triggerToast(`Product "${skus[0]}" synced successfully!`, 'success');
+          resetSyncDialog();
+        } else if (skippedCount === 1) {
+          triggerToast('SKU already added', 'error');
         } else {
-          const codeRes = await storeService.generateWoohooCode();
-          if (!codeRes || !codeRes.success || !codeRes.result?.authorizationCode) {
-            throw new Error(codeRes?.message || 'Failed to generate authorization code for Woohoo 1');
-          }
-          const authCode = codeRes.result.authorizationCode;
-
-          const tokenRes = await storeService.generateWoohooToken(authCode);
-          if (!tokenRes || !tokenRes.success || !tokenRes.result?.token) {
-            throw new Error(tokenRes?.message || 'Failed to exchange token for Woohoo 1');
-          }
-          const newToken = tokenRes.result.token;
-          localStorage.setItem(tokenKey, newToken);
-
-          productData = await storeService.getWoohooProductBySku(sku, newToken);
+          triggerToast(`Failed to sync "${skus[0]}"`, 'error');
         }
+      } else {
+        const toastType = failedCount > 0 && successCount === 0 ? 'error' : 'success';
+        triggerToast(
+          `Batch finished: ${successCount} synced, ${skippedCount} skipped, ${failedCount} failed`,
+          toastType
+        );
       }
-
-      triggerToast(`Product "${productData?.result?.name || sku}" synced successfully!`, 'success');
-      onSyncWoohoo();
-
-      setSkuInput('');
-      setOpenSyncDialog(false);
-
-      await loadData();
-    } catch (err) {
-      console.error('Woohoo Sync flow error:', err);
-      let errorMsg = err.message || 'An error occurred during synchronization';
-      if (err.data && err.data.message) {
-        errorMsg = err.data.message;
-      }
-      triggerToast(errorMsg, 'error');
     } finally {
       setIsSyncing(false);
     }
   };
+
+  const parsedSkus = parseSkuInput(skuInput);
+  const existingSkuLookup = new Set(
+    syncedProducts.map((p) => p.sku?.toLowerCase()).filter(Boolean)
+  );
+  const alreadySyncedPreviewCount = parsedSkus.filter((s) =>
+    existingSkuLookup.has(s.toLowerCase())
+  ).length;
+  const newSkusPreviewCount = parsedSkus.length - alreadySyncedPreviewCount;
 
   const filteredProducts = syncedProducts.filter((p) => {
     const nameMatch = p.name?.toLowerCase().includes(searchQuery.toLowerCase());
@@ -264,7 +389,11 @@ const WoohooSyncView = ({ systemStatus, onSyncWoohoo, triggerToast }) => {
           </div>
 
           <button
-            onClick={() => setOpenSyncDialog(true)}
+            onClick={() => {
+              setSyncResults([]);
+              setSyncSummary(null);
+              setOpenSyncDialog(true);
+            }}
             className="flex items-center justify-center gap-2 text-white bg-gradient-to-r from-primary to-secondary hover:from-[#7C3AED] hover:to-[#8B5CF6] px-5 py-2.5 text-xs font-bold rounded-xl transition-all shadow-[0_4px_14px_rgba(109,40,217,0.25)] active:scale-95 duration-200"
           >
             <RefreshCw className="w-4 h-4" />
@@ -367,22 +496,22 @@ const WoohooSyncView = ({ systemStatus, onSyncWoohoo, triggerToast }) => {
       {/* Sync Dialog */}
       {openSyncDialog && (
         <div className="fixed inset-0 z-[1500] flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-[4px] animate-fadeIn">
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-sm overflow-hidden animate-slideUp">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-lg overflow-hidden animate-slideUp flex flex-col max-h-[90vh]">
             <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-white">
-              <h3 className="text-sm font-extrabold text-slate-900">Sync Gift Card Listing</h3>
+              <h3 className="text-sm font-extrabold text-slate-900">Sync Gift Card Listings</h3>
               <button
                 type="button"
-                onClick={() => setOpenSyncDialog(false)}
+                onClick={resetSyncDialog}
                 disabled={isSyncing}
-                className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
+                className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors disabled:opacity-40"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <form onSubmit={handleSyncSubmit}>
-              <div className="p-6 space-y-4">
+            <form onSubmit={handleSyncSubmit} className="flex flex-col overflow-hidden">
+              <div className="p-6 space-y-4 overflow-y-auto">
                 <p className="text-xs text-slate-500 leading-relaxed font-medium">
-                  Enter a gift card SKU to sync the product details.
+                  Paste one or multiple Woohoo SKUs (separated by new lines, commas, or spaces). Each SKU will be synced sequentially one by one.
                 </p>
 
                 <div className="flex flex-col gap-1.5">
@@ -401,33 +530,107 @@ const WoohooSyncView = ({ systemStatus, onSyncWoohoo, triggerToast }) => {
                 </div>
 
                 <div className="flex flex-col gap-1.5">
-                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
-                    Woohoo SKU Code *
-                  </label>
-                  <input
-                    type="text"
+                  <div className="flex items-center justify-between">
+                    <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                      Woohoo SKU Codes *
+                    </label>
+                    <span className="text-[10px] font-bold text-primary">
+                      {parsedSkus.length} {parsedSkus.length === 1 ? 'SKU' : 'SKUs'} detected
+                      {alreadySyncedPreviewCount > 0 && (
+                        <span className="text-amber-600">
+                          {' '}({alreadySyncedPreviewCount} already synced, {newSkusPreviewCount} new)
+                        </span>
+                      )}
+                    </span>
+                  </div>
+                  <textarea
+                    rows={5}
                     required
                     disabled={isSyncing}
-                    placeholder="e.g. GCGBFTV001"
+                    placeholder={"Paste 10–20 SKUs here (one per line or comma-separated)\ne.g.\nEGCGBAB001\nEGCGBASS001\nEGCGBRNL022"}
                     value={skuInput}
-                    onChange={(e) => setSkuInput(e.target.value)}
-                    className="w-full px-3.5 py-2 text-sm rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-primary focus:ring-2 focus:ring-primary/10 outline-none transition-all duration-200 text-slate-800"
+                    onChange={(e) => {
+                      setSkuInput(e.target.value);
+                      if (syncResults.length > 0) {
+                        setSyncResults([]);
+                        setSyncSummary(null);
+                      }
+                    }}
+                    className="w-full px-3.5 py-2.5 text-xs font-mono rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-primary focus:ring-2 focus:ring-primary/10 outline-none transition-all duration-200 text-slate-800 resize-y"
                   />
                 </div>
+
+                {syncResults.length > 0 && (
+                  <div className="space-y-2 pt-1">
+                    <div className="flex items-center justify-between text-[11px] font-bold text-slate-600">
+                      <span>
+                        {syncSummary
+                          ? `Completed: ${syncSummary.success} synced, ${syncSummary.skipped} skipped, ${syncSummary.failed} failed`
+                          : `Syncing ${syncResults.filter((r) => r.status !== 'pending' && r.status !== 'syncing').length} of ${syncResults.length}...`}
+                      </span>
+                    </div>
+                    <div className="max-h-48 overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100 bg-slate-50/50">
+                      {syncResults.map((item) => (
+                        <div
+                          key={item.sku}
+                          className="px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            {item.status === 'syncing' && (
+                              <svg className="animate-spin h-3.5 w-3.5 text-primary flex-shrink-0" fill="none" viewBox="0 0 24 24">
+                                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+                              </svg>
+                            )}
+                            {item.status === 'success' && (
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 flex-shrink-0" />
+                            )}
+                            {item.status === 'skipped' && (
+                              <AlertTriangle className="w-3.5 h-3.5 text-amber-500 flex-shrink-0" />
+                            )}
+                            {item.status === 'error' && (
+                              <AlertTriangle className="w-3.5 h-3.5 text-red-500 flex-shrink-0" />
+                            )}
+                            {item.status === 'pending' && (
+                              <span className="w-2 h-2 rounded-full bg-slate-300 mx-0.5 flex-shrink-0" />
+                            )}
+                            <span className="font-mono font-bold text-slate-800 flex-shrink-0">
+                              {item.sku}
+                            </span>
+                          </div>
+                          <span
+                            className={`truncate text-[11px] font-semibold ${
+                              item.status === 'success'
+                                ? 'text-emerald-600'
+                                : item.status === 'skipped'
+                                  ? 'text-amber-600'
+                                  : item.status === 'error'
+                                    ? 'text-red-600'
+                                    : 'text-slate-400'
+                            }`}
+                            title={item.message}
+                          >
+                            {item.message}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
               <div className="px-6 py-4 bg-slate-50 border-t border-slate-100 flex justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setOpenSyncDialog(false)}
+                  onClick={resetSyncDialog}
                   disabled={isSyncing}
-                  className="px-4 py-2 text-xs font-bold text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors"
+                  className="px-4 py-2 text-xs font-bold text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors disabled:opacity-40"
                 >
-                  Cancel
+                  {syncSummary ? 'Close' : 'Cancel'}
                 </button>
                 <button
                   type="submit"
-                  disabled={isSyncing}
-                  className="px-5 py-2.5 text-xs font-bold text-white bg-gradient-to-r from-primary to-secondary hover:from-[#7C3AED] hover:to-[#8B5CF6] rounded-xl transition-all shadow-md flex items-center justify-center gap-1.5 animate-pulse-primary"
+                  disabled={isSyncing || parsedSkus.length === 0}
+                  className="px-5 py-2.5 text-xs font-bold text-white bg-gradient-to-r from-primary to-secondary hover:from-[#7C3AED] hover:to-[#8B5CF6] rounded-xl transition-all shadow-md flex items-center justify-center gap-1.5 disabled:opacity-50"
                 >
                   {isSyncing && (
                     <svg className="animate-spin h-3.5 w-3.5 text-white" fill="none" viewBox="0 0 24 24">
@@ -435,7 +638,11 @@ const WoohooSyncView = ({ systemStatus, onSyncWoohoo, triggerToast }) => {
                       <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
                     </svg>
                   )}
-                  {isSyncing ? 'Syncing...' : 'Sync'}
+                  {isSyncing
+                    ? 'Syncing...'
+                    : parsedSkus.length > 1
+                      ? `Sync ${parsedSkus.length} SKUs`
+                      : 'Sync'}
                 </button>
               </div>
             </form>
