@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import * as XLSX from 'xlsx';
 import { storeService } from '../services/adminService';
 import PaginationControls from './PaginationControls';
 import {
@@ -10,22 +11,22 @@ import {
   Cpu,
   X,
   CheckCircle2,
-  AlertTriangle
+  AlertTriangle,
+  Upload,
+  FileText
 } from 'lucide-react';
 
-/**
- * Parse pasted SKUs separated by newlines, commas, semicolons, or whitespace,
- * deduplicating case-insensitively while preserving order.
- */
-const parseSkuInput = (rawInput) => {
-  const tokens = rawInput
-    .split(/[\r\n,;\s]+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
+const SKU_HEADER_NAMES = new Set(['sku', 'sku code', 'sku_code', 'skus', 'product sku', 'product_sku']);
 
+/**
+ * Deduplicate an array of SKU strings case-insensitively while preserving order.
+ */
+const dedupeSkus = (rawList) => {
   const seen = new Set();
   const unique = [];
-  for (const sku of tokens) {
+  for (const raw of rawList) {
+    const sku = String(raw || '').trim();
+    if (!sku) continue;
     const key = sku.toLowerCase();
     if (!seen.has(key)) {
       seen.add(key);
@@ -35,13 +36,43 @@ const parseSkuInput = (rawInput) => {
   return unique;
 };
 
+/**
+ * Extract SKU codes from an uploaded Excel/CSV workbook.
+ * Supports a column titled "SKU" / "SKU Code" or plain values in the first column.
+ */
+const extractSkusFromWorkbook = (workbook) => {
+  const firstSheetName = workbook.SheetNames[0];
+  if (!firstSheetName) return [];
+
+  const sheet = workbook.Sheets[firstSheetName];
+  const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
+  if (!rows || rows.length === 0) return [];
+
+  const headerRow = rows[0].map((cell) => String(cell || '').trim().toLowerCase());
+  const skuColIdx = headerRow.findIndex((h) => SKU_HEADER_NAMES.has(h));
+
+  if (skuColIdx !== -1) {
+    return dedupeSkus(rows.slice(1).map((row) => row[skuColIdx]));
+  }
+
+  // Fallback: read first non-empty column values (skipping row 0 if it looks like a header)
+  const firstColValues = rows.map((row) => row[0]);
+  if (firstColValues.length > 0 && SKU_HEADER_NAMES.has(String(firstColValues[0] || '').trim().toLowerCase())) {
+    return dedupeSkus(firstColValues.slice(1));
+  }
+  return dedupeSkus(firstColValues);
+};
+
 const WoohooSyncView = ({ systemStatus, onSyncWoohoo, triggerToast }) => {
   const [syncedProducts, setSyncedProducts] = useState([]);
   const [loadingProducts, setLoadingProducts] = useState(false);
 
   // Sync Dialog state
   const [openSyncDialog, setOpenSyncDialog] = useState(false);
+  const [syncMode, setSyncMode] = useState('single'); // 'single' | 'excel'
   const [skuInput, setSkuInput] = useState('');
+  const [excelSkus, setExcelSkus] = useState([]);
+  const [excelFileName, setExcelFileName] = useState('');
   const [providerSelect, setProviderSelect] = useState('1'); // '1' = Woohoo, '2' = Woohoo 2
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncResults, setSyncResults] = useState([]);
@@ -135,16 +166,70 @@ const WoohooSyncView = ({ systemStatus, onSyncWoohoo, triggerToast }) => {
 
   const resetSyncDialog = () => {
     setSkuInput('');
+    setExcelSkus([]);
+    setExcelFileName('');
     setSyncResults([]);
     setSyncSummary(null);
     setOpenSyncDialog(false);
   };
 
+  const handleExcelFileChange = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    try {
+      const buffer = await file.arrayBuffer();
+      const workbook = XLSX.read(buffer, { type: 'array' });
+      const extracted = extractSkusFromWorkbook(workbook);
+
+      if (extracted.length === 0) {
+        triggerToast('No SKUs found in the uploaded sheet. Put SKUs in column A or under a "SKU" header.', 'warning');
+        setExcelSkus([]);
+        setExcelFileName('');
+        e.target.value = '';
+        return;
+      }
+
+      setExcelSkus(extracted);
+      setExcelFileName(file.name);
+      setSyncResults([]);
+      setSyncSummary(null);
+    } catch (err) {
+      console.error('Failed to read Excel file:', err);
+      triggerToast('Could not read file. Please upload a valid .xlsx, .xls, or .csv file.', 'error');
+      setExcelSkus([]);
+      setExcelFileName('');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleDownloadSampleExcel = () => {
+    const sampleRows = [
+      ['SKU'],
+      ['EGCGBAB001'],
+      ['EGCGBASS001'],
+      ['EGCGBRNL022']
+    ];
+    const worksheet = XLSX.utils.aoa_to_sheet(sampleRows);
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'SKUs');
+    XLSX.writeFile(workbook, 'woohoo_skus_sample.xlsx');
+  };
+
   const handleSyncSubmit = async (e) => {
     e.preventDefault();
-    const skus = parseSkuInput(skuInput);
+    const skus = syncMode === 'excel'
+      ? excelSkus
+      : dedupeSkus([skuInput]);
+
     if (skus.length === 0) {
-      triggerToast('Please enter or paste at least one valid SKU', 'warning');
+      triggerToast(
+        syncMode === 'excel'
+          ? 'Please upload an Excel/CSV file containing at least one SKU'
+          : 'Please enter a valid SKU',
+        'warning'
+      );
       return;
     }
 
@@ -266,14 +351,14 @@ const WoohooSyncView = ({ systemStatus, onSyncWoohoo, triggerToast }) => {
     }
   };
 
-  const parsedSkus = parseSkuInput(skuInput);
+  const activeSkus = syncMode === 'excel' ? excelSkus : dedupeSkus([skuInput]);
   const existingSkuLookup = new Set(
     syncedProducts.map((p) => p.sku?.toLowerCase()).filter(Boolean)
   );
-  const alreadySyncedPreviewCount = parsedSkus.filter((s) =>
+  const alreadySyncedPreviewCount = activeSkus.filter((s) =>
     existingSkuLookup.has(s.toLowerCase())
   ).length;
-  const newSkusPreviewCount = parsedSkus.length - alreadySyncedPreviewCount;
+  const newSkusPreviewCount = activeSkus.length - alreadySyncedPreviewCount;
 
   const filteredProducts = syncedProducts.filter((p) => {
     const nameMatch = p.name?.toLowerCase().includes(searchQuery.toLowerCase());
@@ -392,6 +477,8 @@ const WoohooSyncView = ({ systemStatus, onSyncWoohoo, triggerToast }) => {
             onClick={() => {
               setSyncResults([]);
               setSyncSummary(null);
+              setExcelSkus([]);
+              setExcelFileName('');
               setOpenSyncDialog(true);
             }}
             className="flex items-center justify-center gap-2 text-white bg-gradient-to-r from-primary to-secondary hover:from-[#7C3AED] hover:to-[#8B5CF6] px-5 py-2.5 text-xs font-bold rounded-xl transition-all shadow-[0_4px_14px_rgba(109,40,217,0.25)] active:scale-95 duration-200"
@@ -510,9 +597,42 @@ const WoohooSyncView = ({ systemStatus, onSyncWoohoo, triggerToast }) => {
             </div>
             <form onSubmit={handleSyncSubmit} className="flex flex-col overflow-hidden">
               <div className="p-6 space-y-4 overflow-y-auto">
-                <p className="text-xs text-slate-500 leading-relaxed font-medium">
-                  Paste one or multiple Woohoo SKUs (separated by new lines, commas, or spaces). Each SKU will be synced sequentially one by one.
-                </p>
+                {/* Mode Toggle: Single SKU vs Excel Upload */}
+                <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 border border-slate-200/70">
+                  <button
+                    type="button"
+                    disabled={isSyncing}
+                    onClick={() => {
+                      setSyncMode('single');
+                      setSyncResults([]);
+                      setSyncSummary(null);
+                    }}
+                    className={`py-2 px-3 rounded-lg text-xs font-bold transition-all ${
+                      syncMode === 'single'
+                        ? 'bg-white text-primary shadow-sm'
+                        : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    Single SKU
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isSyncing}
+                    onClick={() => {
+                      setSyncMode('excel');
+                      setSyncResults([]);
+                      setSyncSummary(null);
+                    }}
+                    className={`py-2 px-3 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+                      syncMode === 'excel'
+                        ? 'bg-white text-primary shadow-sm'
+                        : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    Upload Excel / CSV
+                  </button>
+                </div>
 
                 <div className="flex flex-col gap-1.5">
                   <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
@@ -529,36 +649,103 @@ const WoohooSyncView = ({ systemStatus, onSyncWoohoo, triggerToast }) => {
                   </select>
                 </div>
 
-                <div className="flex flex-col gap-1.5">
-                  <div className="flex items-center justify-between">
-                    <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
-                      Woohoo SKU Codes *
-                    </label>
-                    <span className="text-[10px] font-bold text-primary">
-                      {parsedSkus.length} {parsedSkus.length === 1 ? 'SKU' : 'SKUs'} detected
+                {syncMode === 'single' ? (
+                  <div className="flex flex-col gap-1.5">
+                    <div className="flex items-center justify-between">
+                      <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                        Woohoo SKU Code *
+                      </label>
                       {alreadySyncedPreviewCount > 0 && (
-                        <span className="text-amber-600">
-                          {' '}({alreadySyncedPreviewCount} already synced, {newSkusPreviewCount} new)
+                        <span className="text-[10px] font-bold text-amber-600">
+                          Already synced
                         </span>
                       )}
-                    </span>
+                    </div>
+                    <input
+                      type="text"
+                      required
+                      disabled={isSyncing}
+                      placeholder="e.g. EGCGBAB001"
+                      value={skuInput}
+                      onChange={(e) => {
+                        setSkuInput(e.target.value);
+                        if (syncResults.length > 0) {
+                          setSyncResults([]);
+                          setSyncSummary(null);
+                        }
+                      }}
+                      className="w-full px-3.5 py-2 text-sm font-mono rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-primary focus:ring-2 focus:ring-primary/10 outline-none transition-all duration-200 text-slate-800"
+                    />
                   </div>
-                  <textarea
-                    rows={5}
-                    required
-                    disabled={isSyncing}
-                    placeholder={"Paste 10–20 SKUs here (one per line or comma-separated)\ne.g.\nEGCGBAB001\nEGCGBASS001\nEGCGBRNL022"}
-                    value={skuInput}
-                    onChange={(e) => {
-                      setSkuInput(e.target.value);
-                      if (syncResults.length > 0) {
-                        setSyncResults([]);
-                        setSyncSummary(null);
-                      }
-                    }}
-                    className="w-full px-3.5 py-2.5 text-xs font-mono rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-primary focus:ring-2 focus:ring-primary/10 outline-none transition-all duration-200 text-slate-800 resize-y"
-                  />
-                </div>
+                ) : (
+                  <div className="flex flex-col gap-2">
+                    <div className="flex items-center justify-between">
+                      <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                        Upload SKU Sheet (.xlsx, .xls, .csv) *
+                      </label>
+                      <button
+                        type="button"
+                        onClick={handleDownloadSampleExcel}
+                        disabled={isSyncing}
+                        className="text-[10px] font-bold text-primary hover:underline"
+                      >
+                        Download Sample .xlsx
+                      </button>
+                    </div>
+
+                    <label className={`w-full py-5 px-4 flex flex-col items-center justify-center gap-1.5 text-xs font-semibold border-2 border-dashed rounded-xl transition-all ${
+                      isSyncing
+                        ? 'opacity-50 cursor-not-allowed border-slate-200 bg-slate-50 text-slate-400'
+                        : 'cursor-pointer border-slate-250 hover:border-primary/50 hover:bg-violet-50/20 bg-slate-50/60 text-slate-600'
+                    }`}>
+                      {excelFileName ? (
+                        <FileText className="w-6 h-6 text-primary" />
+                      ) : (
+                        <Upload className="w-6 h-6 text-slate-400" />
+                      )}
+                      <span className="font-bold text-slate-700 text-center break-all">
+                        {excelFileName || 'Click to choose Excel or CSV file'}
+                      </span>
+                      <span className="text-[10px] text-slate-400 font-medium text-center">
+                        Put all SKUs in a column titled "SKU" (or Column A). Duplicate SKUs are skipped automatically.
+                      </span>
+                      <input
+                        type="file"
+                        hidden
+                        disabled={isSyncing}
+                        accept=".xlsx,.xls,.csv"
+                        onChange={handleExcelFileChange}
+                      />
+                    </label>
+
+                    {excelSkus.length > 0 && (
+                      <div className="flex items-center justify-between px-3 py-2 rounded-lg bg-slate-50 border border-slate-200/80 text-[11px]">
+                        <span className="font-bold text-slate-700">
+                          {excelSkus.length} {excelSkus.length === 1 ? 'SKU' : 'SKUs'} found
+                          {alreadySyncedPreviewCount > 0 && (
+                            <span className="text-amber-600">
+                              {' '}({alreadySyncedPreviewCount} already synced, {newSkusPreviewCount} new)
+                            </span>
+                          )}
+                        </span>
+                        {!isSyncing && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setExcelSkus([]);
+                              setExcelFileName('');
+                              setSyncResults([]);
+                              setSyncSummary(null);
+                            }}
+                            className="text-red-500 font-bold hover:underline"
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {syncResults.length > 0 && (
                   <div className="space-y-2 pt-1">
@@ -629,7 +816,7 @@ const WoohooSyncView = ({ systemStatus, onSyncWoohoo, triggerToast }) => {
                 </button>
                 <button
                   type="submit"
-                  disabled={isSyncing || parsedSkus.length === 0}
+                  disabled={isSyncing || activeSkus.length === 0}
                   className="px-5 py-2.5 text-xs font-bold text-white bg-gradient-to-r from-primary to-secondary hover:from-[#7C3AED] hover:to-[#8B5CF6] rounded-xl transition-all shadow-md flex items-center justify-center gap-1.5 disabled:opacity-50"
                 >
                   {isSyncing && (
@@ -640,8 +827,8 @@ const WoohooSyncView = ({ systemStatus, onSyncWoohoo, triggerToast }) => {
                   )}
                   {isSyncing
                     ? 'Syncing...'
-                    : parsedSkus.length > 1
-                      ? `Sync ${parsedSkus.length} SKUs`
+                    : activeSkus.length > 1
+                      ? `Sync ${activeSkus.length} SKUs`
                       : 'Sync'}
                 </button>
               </div>
