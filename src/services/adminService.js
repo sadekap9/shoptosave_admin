@@ -164,9 +164,10 @@ export const storeService = {
   /**
    * Register a new store (multipart/form-data)
    */
-  async addStore(name, logoFile) {
+  async addStore(name, logoFile, status = 'Active') {
     const formData = new FormData();
     formData.append('store_name', name);
+    formData.append('status', status === 'Active' || status === 1 || status === '1' ? 1 : 0);
     if (logoFile) {
       formData.append('logo', logoFile);
     }

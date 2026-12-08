@@ -1,5 +1,10 @@
 import React, { useState, useEffect } from 'react';
+import * as XLSX from 'xlsx';
 import { storeService, categoryService } from '../services/adminService';
+import {
+  extractGiftCardsFromWorkbook,
+  downloadGiftCardSampleExcel
+} from '../utils/giftCardExcel';
 import {
   Search,
   Plus,
@@ -11,8 +16,61 @@ import {
   Eye,
   PlusCircle,
   Upload,
+  Download,
+  FileText,
+  CheckCircle2,
+  AlertTriangle,
   X
 } from 'lucide-react';
+
+const STORE_HEADER_NAMES = new Set(['store name', 'store_name', 'store', 'name', 'brand', 'brand name']);
+
+/**
+ * Extract store rows ({ name, status }) from an uploaded Excel/CSV workbook.
+ * Deduplicates store names case-insensitively while preserving order.
+ */
+const extractStoresFromWorkbook = (workbook) => {
+  const firstSheetName = workbook.SheetNames[0];
+  if (!firstSheetName) return [];
+
+  const sheet = workbook.Sheets[firstSheetName];
+  const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
+  if (!rows || rows.length === 0) return [];
+
+  const headerRow = rows[0].map((cell) => String(cell || '').trim().toLowerCase());
+  const nameColIdx = headerRow.findIndex((h) => STORE_HEADER_NAMES.has(h));
+  const statusColIdx = headerRow.findIndex((h) => h === 'status');
+
+  const dataRows = nameColIdx !== -1 ? rows.slice(1) : rows;
+  const colIdx = nameColIdx !== -1 ? nameColIdx : 0;
+
+  const seen = new Set();
+  const parsed = [];
+
+  for (let i = 0; i < dataRows.length; i++) {
+    const row = dataRows[i];
+    const rawName = String(row[colIdx] || '').trim();
+    if (!rawName) continue;
+    if (i === 0 && nameColIdx === -1 && STORE_HEADER_NAMES.has(rawName.toLowerCase())) {
+      continue;
+    }
+
+    const key = rawName.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    let status = 'Active';
+    if (statusColIdx !== -1) {
+      const rawStatus = String(row[statusColIdx] || '').trim().toLowerCase();
+      if (rawStatus === 'inactive' || rawStatus === '0') {
+        status = 'Inactive';
+      }
+    }
+    parsed.push({ name: rawName, status });
+  }
+
+  return parsed;
+};
 
 // Helper to get initials
 const getInitials = (name) => {
@@ -162,6 +220,14 @@ const StoresView = ({ triggerToast }) => {
   // Dialog States
   const [openAddDialog, setOpenAddDialog] = useState(false);
   const [openEditDialog, setOpenEditDialog] = useState(false);
+  const [openImportDialog, setOpenImportDialog] = useState(false);
+
+  // Bulk Excel import states
+  const [excelStores, setExcelStores] = useState([]);
+  const [excelFileName, setExcelFileName] = useState('');
+  const [isImporting, setIsImporting] = useState(false);
+  const [importResults, setImportResults] = useState([]);
+  const [importSummary, setImportSummary] = useState(null);
 
   const [viewMode, setViewMode] = useState('list'); // 'list' or 'vouchers'
   const [openedVouchersListFirst, setOpenedVouchersListFirst] = useState(false);
@@ -189,6 +255,14 @@ const StoresView = ({ triggerToast }) => {
   const [vchImage, setVchImage] = useState(null);
   const [selectedVoucher, setSelectedVoucher] = useState(null);
 
+  // Bulk Voucher Excel import states (for selectedStore)
+  const [openVoucherImportDialog, setOpenVoucherImportDialog] = useState(false);
+  const [excelVouchers, setExcelVouchers] = useState([]);
+  const [voucherExcelFileName, setVoucherExcelFileName] = useState('');
+  const [isImportingVouchers, setIsImportingVouchers] = useState(false);
+  const [voucherImportResults, setVoucherImportResults] = useState([]);
+  const [voucherImportSummary, setVoucherImportSummary] = useState(null);
+
   const handleAddSubmit = async (e) => {
     e.preventDefault();
     if (!storeName.trim()) {
@@ -202,7 +276,8 @@ const StoresView = ({ triggerToast }) => {
     try {
       const response = await storeService.addStore(
         storeName.trim(),
-        storeLogo
+        storeLogo,
+        storeStatus
       );
 
       if (response && response.success) {
@@ -219,6 +294,197 @@ const StoresView = ({ triggerToast }) => {
     } catch (err) {
       console.error('Add Store API error:', err);
       triggerToast(err.message || 'An error occurred while registering the store', 'error');
+    }
+  };
+
+  const resetImportDialog = () => {
+    setExcelStores([]);
+    setExcelFileName('');
+    setImportResults([]);
+    setImportSummary(null);
+    setOpenImportDialog(false);
+  };
+
+  const handleExportStores = () => {
+    const rows = [
+      ['Store Name', 'Status'],
+      ...(stores.length > 0
+        ? stores.map((s) => [s.name || '', s.status || 'Active'])
+        : [['Amazon', 'Active'], ['Flipkart', 'Active']])
+    ];
+    const worksheet = XLSX.utils.aoa_to_sheet(rows);
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'Stores');
+    XLSX.writeFile(workbook, 'stores_list.xlsx');
+    triggerToast(
+      stores.length > 0
+        ? `Exported ${stores.length} stores to stores_list.xlsx`
+        : 'Exported sample store sheet (stores_list.xlsx)',
+      'success'
+    );
+  };
+
+  const handleDownloadSampleStoreExcel = () => {
+    const sampleRows = [
+      ['Store Name', 'Status'],
+      ['Amazon', 'Active'],
+      ['Flipkart', 'Active'],
+      ['Myntra', 'Active']
+    ];
+    const worksheet = XLSX.utils.aoa_to_sheet(sampleRows);
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'Stores');
+    XLSX.writeFile(workbook, 'stores_sample.xlsx');
+  };
+
+  const handleStoreExcelChange = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    try {
+      const buffer = await file.arrayBuffer();
+      const workbook = XLSX.read(buffer, { type: 'array' });
+      const extracted = extractStoresFromWorkbook(workbook);
+
+      if (extracted.length === 0) {
+        triggerToast('No stores found in the uploaded sheet. Put names in a "Store Name" column or Column A.', 'warning');
+        setExcelStores([]);
+        setExcelFileName('');
+        e.target.value = '';
+        return;
+      }
+
+      setExcelStores(extracted);
+      setExcelFileName(file.name);
+      setImportResults([]);
+      setImportSummary(null);
+    } catch (err) {
+      console.error('Failed to read store Excel file:', err);
+      triggerToast('Could not read file. Please upload a valid .xlsx, .xls, or .csv file.', 'error');
+      setExcelStores([]);
+      setExcelFileName('');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleImportStoresSubmit = async (e) => {
+    e.preventDefault();
+    if (excelStores.length === 0) {
+      triggerToast('Please upload an Excel or CSV file first', 'warning');
+      return;
+    }
+
+    const existingStoreSet = new Set(
+      stores.map((s) => s.name?.trim().toLowerCase()).filter(Boolean)
+    );
+
+    setImportResults(
+      excelStores.map((item) => ({
+        name: item.name,
+        status: 'pending',
+        message: 'Waiting...'
+      }))
+    );
+    setImportSummary(null);
+    setIsImporting(true);
+
+    let successCount = 0;
+    let skippedCount = 0;
+    let failedCount = 0;
+
+    try {
+      for (let i = 0; i < excelStores.length; i++) {
+        const item = excelStores[i];
+
+        if (existingStoreSet.has(item.name.toLowerCase())) {
+          skippedCount++;
+          setImportResults((prev) =>
+            prev.map((row, idx) =>
+              idx === i
+                ? { ...row, status: 'skipped', message: 'Already exists' }
+                : row
+            )
+          );
+          continue;
+        }
+
+        setImportResults((prev) =>
+          prev.map((row, idx) =>
+            idx === i
+              ? { ...row, status: 'adding', message: 'Adding...' }
+              : row
+          )
+        );
+
+        try {
+          const response = await storeService.addStore(item.name, null, item.status);
+          if (response && response.success) {
+            existingStoreSet.add(item.name.toLowerCase());
+            successCount++;
+            setImportResults((prev) =>
+              prev.map((row, idx) =>
+                idx === i
+                  ? { ...row, status: 'success', message: 'Added (edit to add picture)' }
+                  : row
+              )
+            );
+          } else {
+            const msg = response?.message || 'Failed to add store';
+            if (msg.toLowerCase().includes('already exists')) {
+              skippedCount++;
+              setImportResults((prev) =>
+                prev.map((row, idx) =>
+                  idx === i ? { ...row, status: 'skipped', message: 'Already exists' } : row
+                )
+              );
+            } else {
+              failedCount++;
+              setImportResults((prev) =>
+                prev.map((row, idx) =>
+                  idx === i ? { ...row, status: 'error', message: msg } : row
+                )
+              );
+            }
+          }
+        } catch (err) {
+          const msg = err.data?.message || err.message || 'Failed to add store';
+          if (msg.toLowerCase().includes('already exists')) {
+            skippedCount++;
+            setImportResults((prev) =>
+              prev.map((row, idx) =>
+                idx === i ? { ...row, status: 'skipped', message: 'Already exists' } : row
+              )
+            );
+          } else {
+            failedCount++;
+            setImportResults((prev) =>
+              prev.map((row, idx) =>
+                idx === i ? { ...row, status: 'error', message: msg } : row
+              )
+            );
+          }
+        }
+      }
+
+      setImportSummary({
+        total: excelStores.length,
+        success: successCount,
+        skipped: skippedCount,
+        failed: failedCount
+      });
+
+      if (successCount > 0) {
+        await fetchStoresList(categoriesList);
+      }
+
+      const toastType = failedCount > 0 && successCount === 0 ? 'error' : 'success';
+      triggerToast(
+        `Store import finished: ${successCount} added, ${skippedCount} skipped, ${failedCount} failed`,
+        toastType
+      );
+    } finally {
+      setIsImporting(false);
     }
   };
 
@@ -291,6 +557,173 @@ const StoresView = ({ triggerToast }) => {
     } catch (err) {
       console.error('Update Store API error:', err);
       triggerToast(err.message || 'An error occurred while updating the store', 'error');
+    }
+  };
+
+  const resetVoucherImportDialog = () => {
+    setExcelVouchers([]);
+    setVoucherExcelFileName('');
+    setVoucherImportResults([]);
+    setVoucherImportSummary(null);
+    setOpenVoucherImportDialog(false);
+  };
+
+  const handleVoucherExcelChange = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    try {
+      const buffer = await file.arrayBuffer();
+      const workbook = XLSX.read(buffer, { type: 'array' });
+      const extracted = extractGiftCardsFromWorkbook(workbook, categoriesList);
+
+      if (extracted.length === 0) {
+        triggerToast('No gift card rows found. Include "Voucher SKU" and "Category ID" columns.', 'warning');
+        setExcelVouchers([]);
+        setVoucherExcelFileName('');
+        e.target.value = '';
+        return;
+      }
+
+      setExcelVouchers(extracted);
+      setVoucherExcelFileName(file.name);
+      setVoucherImportResults([]);
+      setVoucherImportSummary(null);
+    } catch (err) {
+      console.error('Failed to read voucher Excel file:', err);
+      triggerToast('Could not read file. Please upload a valid .xlsx, .xls, or .csv file.', 'error');
+      setExcelVouchers([]);
+      setVoucherExcelFileName('');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleImportVouchersSubmit = async (e) => {
+    e.preventDefault();
+    if (!selectedStore || excelVouchers.length === 0) {
+      triggerToast('Please upload an Excel or CSV file first', 'warning');
+      return;
+    }
+
+    const storeId = selectedStore.rawStore?.id || selectedStore.id;
+    const existingSkuSet = new Set(
+      mappedSkus.map((s) => s?.trim().toLowerCase()).filter(Boolean)
+    );
+
+    setVoucherImportResults(
+      excelVouchers.map((item) => ({
+        sku: item.sku,
+        status: 'pending',
+        message: 'Waiting...'
+      }))
+    );
+    setVoucherImportSummary(null);
+    setIsImportingVouchers(true);
+
+    let successCount = 0;
+    let skippedCount = 0;
+    let failedCount = 0;
+
+    try {
+      for (let i = 0; i < excelVouchers.length; i++) {
+        const item = excelVouchers[i];
+
+        if (existingSkuSet.has(item.sku.toLowerCase())) {
+          skippedCount++;
+          setVoucherImportResults((prev) =>
+            prev.map((row, idx) =>
+              idx === i ? { ...row, status: 'skipped', message: 'Already exists' } : row
+            )
+          );
+          continue;
+        }
+
+        if (!item.categoryId) {
+          failedCount++;
+          setVoucherImportResults((prev) =>
+            prev.map((row, idx) =>
+              idx === i
+                ? { ...row, status: 'error', message: `Invalid Category ID (${item.rawCategory || 'empty'})` }
+                : row
+            )
+          );
+          continue;
+        }
+
+        setVoucherImportResults((prev) =>
+          prev.map((row, idx) =>
+            idx === i ? { ...row, status: 'adding', message: 'Adding...' } : row
+          )
+        );
+
+        try {
+          const response = await storeService.addVoucher(storeId, item.sku, item.categoryId, null);
+          if (response && response.success) {
+            existingSkuSet.add(item.sku.toLowerCase());
+            setMappedSkus((prev) => [...prev, item.sku]);
+            successCount++;
+            setVoucherImportResults((prev) =>
+              prev.map((row, idx) =>
+                idx === i ? { ...row, status: 'success', message: 'Added (edit to add picture)' } : row
+              )
+            );
+          } else {
+            const msg = response?.errors?.[0]?.message || response?.message || 'Failed to add gift card';
+            if (msg.toLowerCase().includes('unique')) {
+              skippedCount++;
+              setVoucherImportResults((prev) =>
+                prev.map((row, idx) =>
+                  idx === i ? { ...row, status: 'skipped', message: 'Already exists' } : row
+                )
+              );
+            } else {
+              failedCount++;
+              setVoucherImportResults((prev) =>
+                prev.map((row, idx) =>
+                  idx === i ? { ...row, status: 'error', message: msg } : row
+                )
+              );
+            }
+          }
+        } catch (err) {
+          const msg = err.data?.errors?.[0]?.message || err.data?.message || err.message || 'Failed to add gift card';
+          if (msg.toLowerCase().includes('unique')) {
+            skippedCount++;
+            setVoucherImportResults((prev) =>
+              prev.map((row, idx) =>
+                idx === i ? { ...row, status: 'skipped', message: 'Already exists' } : row
+              )
+            );
+          } else {
+            failedCount++;
+            setVoucherImportResults((prev) =>
+              prev.map((row, idx) =>
+                idx === i ? { ...row, status: 'error', message: msg } : row
+              )
+            );
+          }
+        }
+      }
+
+      setVoucherImportSummary({
+        total: excelVouchers.length,
+        success: successCount,
+        skipped: skippedCount,
+        failed: failedCount
+      });
+
+      if (successCount > 0) {
+        await fetchStoreVouchers(storeId);
+      }
+
+      const toastType = failedCount > 0 && successCount === 0 ? 'error' : 'success';
+      triggerToast(
+        `Gift card import finished: ${successCount} added, ${skippedCount} skipped, ${failedCount} failed`,
+        toastType
+      );
+    } finally {
+      setIsImportingVouchers(false);
     }
   };
 
@@ -439,6 +872,14 @@ const StoresView = ({ triggerToast }) => {
     }
   };
 
+  const existingStoreLookup = new Set(
+    stores.map((s) => s.name?.trim().toLowerCase()).filter(Boolean)
+  );
+  const alreadyExistsPreviewCount = excelStores.filter((item) =>
+    existingStoreLookup.has(item.name.toLowerCase())
+  ).length;
+  const newStoresPreviewCount = excelStores.length - alreadyExistsPreviewCount;
+
   const filteredStores = stores.filter((store) => {
     const matchesSearch =
       store.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -454,6 +895,14 @@ const StoresView = ({ triggerToast }) => {
         (voucherFormMode === 'edit' && selectedVoucher?.sku === p.sku)) &&
       (p.name.toLowerCase().includes(vchSku.toLowerCase()) || p.sku.toLowerCase().includes(vchSku.toLowerCase()))
   );
+
+  const mappedSkuLookup = new Set(
+    mappedSkus.map((s) => s?.trim().toLowerCase()).filter(Boolean)
+  );
+  const voucherAlreadyExistsCount = excelVouchers.filter((item) =>
+    mappedSkuLookup.has(item.sku.toLowerCase())
+  ).length;
+  const voucherNewCount = excelVouchers.length - voucherAlreadyExistsCount;
 
   if (viewMode === 'vouchers') {
     return (
@@ -485,11 +934,37 @@ const StoresView = ({ triggerToast }) => {
             /* Voucher List View */
             <div className="space-y-6">
               {/* List Header Row */}
-              <div className="pb-4 border-b border-slate-100 bg-white">
-                <h4 className="font-extrabold text-base text-slate-950">Active Vouchers</h4>
-                <p className="text-xs text-slate-400 mt-0.5 font-medium">
-                  Manage digital reward listings under {selectedStore?.name}.
-                </p>
+              <div className="pb-4 border-b border-slate-100 bg-white flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h4 className="font-extrabold text-base text-slate-950">Active Vouchers</h4>
+                  <p className="text-xs text-slate-400 mt-0.5 font-medium">
+                    Manage digital reward listings under {selectedStore?.name}.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExcelVouchers([]);
+                      setVoucherExcelFileName('');
+                      setVoucherImportResults([]);
+                      setVoucherImportSummary(null);
+                      setOpenVoucherImportDialog(true);
+                    }}
+                    className="flex items-center gap-2 border border-primary/30 bg-primary/5 text-primary hover:bg-primary hover:text-white px-4 py-2 text-xs font-bold rounded-xl transition-all"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    Import Excel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleOpenAddVoucher}
+                    className="flex items-center gap-2 text-white bg-gradient-to-r from-primary to-secondary hover:from-[#7C3AED] hover:to-[#8B5CF6] px-4 py-2 text-xs font-bold rounded-xl transition-all shadow-sm"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add Voucher
+                  </button>
+                </div>
               </div>
 
               {/* List Table/Cards */}
@@ -815,6 +1290,193 @@ const StoresView = ({ triggerToast }) => {
             </div>
           )}
         </div>
+
+        {/* DIALOG 5: Bulk Import Vouchers from Excel / CSV for Selected Store */}
+        {openVoucherImportDialog && (
+          <div className="fixed inset-0 z-[1500] flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-[4px] animate-fadeIn">
+            <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xl w-full max-w-lg overflow-hidden animate-slideUp flex flex-col max-h-[90vh]">
+              <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-white">
+                <div className="flex items-center gap-3">
+                  <div className="w-9 h-9 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
+                    <Upload className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-extrabold text-slate-900">
+                      Import Gift Cards to {selectedStore?.name}
+                    </h3>
+                    <p className="text-[11px] text-slate-400 font-semibold">
+                      Added without pictures — edit any voucher afterward to upload its picture.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={resetVoucherImportDialog}
+                  disabled={isImportingVouchers}
+                  className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors disabled:opacity-40"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleImportVouchersSubmit} className="flex flex-col overflow-hidden">
+                <div className="p-6 space-y-4 overflow-y-auto">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                      Upload Voucher Sheet (.xlsx, .xls, .csv) *
+                    </label>
+                    <button
+                      type="button"
+                      onClick={downloadGiftCardSampleExcel}
+                      disabled={isImportingVouchers}
+                      className="text-[10px] font-bold text-primary hover:underline"
+                    >
+                      Download Sample .xlsx
+                    </button>
+                  </div>
+
+                  <label className={`w-full py-5 px-4 flex flex-col items-center justify-center gap-1.5 text-xs font-semibold border-2 border-dashed rounded-xl transition-all ${
+                    isImportingVouchers
+                      ? 'opacity-50 cursor-not-allowed border-slate-200 bg-slate-50 text-slate-400'
+                      : 'cursor-pointer border-slate-250 hover:border-primary/50 hover:bg-violet-50/20 bg-slate-50/60 text-slate-600'
+                  }`}>
+                    {voucherExcelFileName ? (
+                      <FileText className="w-6 h-6 text-primary" />
+                    ) : (
+                      <Upload className="w-6 h-6 text-slate-400" />
+                    )}
+                    <span className="font-bold text-slate-700 text-center break-all">
+                      {voucherExcelFileName || 'Click to choose Excel or CSV file'}
+                    </span>
+                    <span className="text-[10px] text-slate-400 font-medium text-center">
+                      Columns: "Voucher SKU" and "Category ID". Duplicate SKUs are skipped automatically.
+                    </span>
+                    <input
+                      type="file"
+                      hidden
+                      disabled={isImportingVouchers}
+                      accept=".xlsx,.xls,.csv"
+                      onChange={handleVoucherExcelChange}
+                    />
+                  </label>
+
+                  {excelVouchers.length > 0 && (
+                    <div className="flex items-center justify-between px-3 py-2 rounded-lg bg-slate-50 border border-slate-200/80 text-[11px]">
+                      <span className="font-bold text-slate-700">
+                        {excelVouchers.length} {excelVouchers.length === 1 ? 'gift card' : 'gift cards'} found
+                        {voucherAlreadyExistsCount > 0 && (
+                          <span className="text-amber-600">
+                            {' '}({voucherAlreadyExistsCount} already exist, {voucherNewCount} new)
+                          </span>
+                        )}
+                      </span>
+                      {!isImportingVouchers && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setExcelVouchers([]);
+                            setVoucherExcelFileName('');
+                            setVoucherImportResults([]);
+                            setVoucherImportSummary(null);
+                          }}
+                          className="text-red-500 font-bold hover:underline"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {voucherImportResults.length > 0 && (
+                    <div className="space-y-2 pt-1">
+                      <div className="flex items-center justify-between text-[11px] font-bold text-slate-600">
+                        <span>
+                          {voucherImportSummary
+                            ? `Completed: ${voucherImportSummary.success} added, ${voucherImportSummary.skipped} skipped, ${voucherImportSummary.failed} failed`
+                            : `Adding ${voucherImportResults.filter((r) => r.status !== 'pending' && r.status !== 'adding').length} of ${voucherImportResults.length}...`}
+                        </span>
+                      </div>
+                      <div className="max-h-48 overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100 bg-slate-50/50">
+                        {voucherImportResults.map((item) => (
+                          <div
+                            key={item.sku}
+                            className="px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              {item.status === 'adding' && (
+                                <svg className="animate-spin h-3.5 w-3.5 text-primary flex-shrink-0" fill="none" viewBox="0 0 24 24">
+                                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+                                </svg>
+                              )}
+                              {item.status === 'success' && (
+                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 flex-shrink-0" />
+                              )}
+                              {item.status === 'skipped' && (
+                                <AlertTriangle className="w-3.5 h-3.5 text-amber-500 flex-shrink-0" />
+                              )}
+                              {item.status === 'error' && (
+                                <AlertTriangle className="w-3.5 h-3.5 text-red-500 flex-shrink-0" />
+                              )}
+                              {item.status === 'pending' && (
+                                <span className="w-2 h-2 rounded-full bg-slate-300 mx-0.5 flex-shrink-0" />
+                              )}
+                              <span className="font-mono font-bold text-slate-800 flex-shrink-0">
+                                {item.sku}
+                              </span>
+                            </div>
+                            <span
+                              className={`truncate text-[11px] font-semibold ${
+                                item.status === 'success'
+                                  ? 'text-emerald-600'
+                                  : item.status === 'skipped'
+                                    ? 'text-amber-600'
+                                    : item.status === 'error'
+                                      ? 'text-red-600'
+                                      : 'text-slate-400'
+                              }`}
+                              title={item.message}
+                            >
+                              {item.message}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="px-6 py-4 bg-slate-50 border-t border-slate-100 flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={resetVoucherImportDialog}
+                    disabled={isImportingVouchers}
+                    className="px-4 py-2 text-xs font-bold text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors disabled:opacity-40"
+                  >
+                    {voucherImportSummary ? 'Close' : 'Cancel'}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isImportingVouchers || excelVouchers.length === 0}
+                    className="px-5 py-2.5 text-xs font-bold text-white bg-gradient-to-r from-primary to-secondary hover:from-[#7C3AED] hover:to-[#8B5CF6] rounded-xl transition-all shadow-md flex items-center justify-center gap-1.5 disabled:opacity-50"
+                  >
+                    {isImportingVouchers && (
+                      <svg className="animate-spin h-3.5 w-3.5 text-white" fill="none" viewBox="0 0 24 24">
+                        <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                        <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+                      </svg>
+                    )}
+                    {isImportingVouchers
+                      ? 'Adding Gift Cards...'
+                      : excelVouchers.length > 0
+                        ? `Import ${excelVouchers.length} Gift Cards`
+                        : 'Import Gift Cards'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -822,19 +1484,43 @@ const StoresView = ({ triggerToast }) => {
   return (
     <div className="w-full max-w-full box-border animate-fadeIn">
       {/* Header with Title & Add Button */}
-      <div className="flex justify-between items-center mb-8">
+      <div className="flex flex-wrap justify-between items-center gap-3 mb-8">
         <div>
           <h2 className="text-2xl font-extrabold text-slate-900 tracking-tight">
             Stores
           </h2>
         </div>
-        <button
-          onClick={() => setOpenAddDialog(true)}
-          className="flex items-center gap-2 text-white bg-gradient-to-r from-primary to-secondary hover:from-[#7C3AED] hover:to-[#8B5CF6] px-4 py-2.5 text-xs font-bold rounded-xl transition-all shadow-[0_4px_14px_rgba(109,40,217,0.25)]"
-        >
-          <Plus className="w-4 h-4" />
-          Add Store
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={handleExportStores}
+            className="flex items-center gap-2 border border-slate-200 hover:border-[#6D28D9] hover:bg-[#F5F3FF] hover:text-[#6D28D9] text-slate-600 px-4 py-2.5 text-xs font-bold rounded-xl transition-all"
+          >
+            <Download className="w-4 h-4" />
+            Export Stores
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setExcelStores([]);
+              setExcelFileName('');
+              setImportResults([]);
+              setImportSummary(null);
+              setOpenImportDialog(true);
+            }}
+            className="flex items-center gap-2 border border-primary/30 bg-primary/5 text-primary hover:bg-primary hover:text-white px-4 py-2.5 text-xs font-bold rounded-xl transition-all"
+          >
+            <Upload className="w-4 h-4" />
+            Import Excel
+          </button>
+          <button
+            onClick={() => setOpenAddDialog(true)}
+            className="flex items-center gap-2 text-white bg-gradient-to-r from-primary to-secondary hover:from-[#7C3AED] hover:to-[#8B5CF6] px-4 py-2.5 text-xs font-bold rounded-xl transition-all shadow-[0_4px_14px_rgba(109,40,217,0.25)]"
+          >
+            <Plus className="w-4 h-4" />
+            Add Store
+          </button>
+        </div>
       </div>
 
       {/* Main card Stores directory */}
@@ -1324,6 +2010,191 @@ const StoresView = ({ triggerToast }) => {
                 Delete
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* DIALOG 4: Bulk Import Stores from Excel / CSV */}
+      {openImportDialog && (
+        <div className="fixed inset-0 z-[1500] flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-[4px] animate-fadeIn">
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xl w-full max-w-lg overflow-hidden animate-slideUp flex flex-col max-h-[90vh]">
+            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-white">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
+                  <Upload className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-extrabold text-slate-900">Import Stores from Excel</h3>
+                  <p className="text-[11px] text-slate-400 font-semibold">
+                    Stores are created without logos — edit any store afterward to upload its picture.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={resetImportDialog}
+                disabled={isImporting}
+                className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors disabled:opacity-40"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleImportStoresSubmit} className="flex flex-col overflow-hidden">
+              <div className="p-6 space-y-4 overflow-y-auto">
+                <div className="flex items-center justify-between">
+                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                    Upload Store Sheet (.xlsx, .xls, .csv) *
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleDownloadSampleStoreExcel}
+                    disabled={isImporting}
+                    className="text-[10px] font-bold text-primary hover:underline"
+                  >
+                    Download Sample .xlsx
+                  </button>
+                </div>
+
+                <label className={`w-full py-5 px-4 flex flex-col items-center justify-center gap-1.5 text-xs font-semibold border-2 border-dashed rounded-xl transition-all ${
+                  isImporting
+                    ? 'opacity-50 cursor-not-allowed border-slate-200 bg-slate-50 text-slate-400'
+                    : 'cursor-pointer border-slate-250 hover:border-primary/50 hover:bg-violet-50/20 bg-slate-50/60 text-slate-600'
+                }`}>
+                  {excelFileName ? (
+                    <FileText className="w-6 h-6 text-primary" />
+                  ) : (
+                    <Upload className="w-6 h-6 text-slate-400" />
+                  )}
+                  <span className="font-bold text-slate-700 text-center break-all">
+                    {excelFileName || 'Click to choose Excel or CSV file'}
+                  </span>
+                  <span className="text-[10px] text-slate-400 font-medium text-center">
+                    Put store names in a "Store Name" column (or Column A). Optional "Status" column (Active / Inactive).
+                  </span>
+                  <input
+                    type="file"
+                    hidden
+                    disabled={isImporting}
+                    accept=".xlsx,.xls,.csv"
+                    onChange={handleStoreExcelChange}
+                  />
+                </label>
+
+                {excelStores.length > 0 && (
+                  <div className="flex items-center justify-between px-3 py-2 rounded-lg bg-slate-50 border border-slate-200/80 text-[11px]">
+                    <span className="font-bold text-slate-700">
+                      {excelStores.length} {excelStores.length === 1 ? 'store' : 'stores'} found
+                      {alreadyExistsPreviewCount > 0 && (
+                        <span className="text-amber-600">
+                          {' '}({alreadyExistsPreviewCount} already exist, {newStoresPreviewCount} new)
+                        </span>
+                      )}
+                    </span>
+                    {!isImporting && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setExcelStores([]);
+                          setExcelFileName('');
+                          setImportResults([]);
+                          setImportSummary(null);
+                        }}
+                        className="text-red-500 font-bold hover:underline"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {importResults.length > 0 && (
+                  <div className="space-y-2 pt-1">
+                    <div className="flex items-center justify-between text-[11px] font-bold text-slate-600">
+                      <span>
+                        {importSummary
+                          ? `Completed: ${importSummary.success} added, ${importSummary.skipped} skipped, ${importSummary.failed} failed`
+                          : `Adding ${importResults.filter((r) => r.status !== 'pending' && r.status !== 'adding').length} of ${importResults.length}...`}
+                      </span>
+                    </div>
+                    <div className="max-h-48 overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100 bg-slate-50/50">
+                      {importResults.map((item) => (
+                        <div
+                          key={item.name}
+                          className="px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            {item.status === 'adding' && (
+                              <svg className="animate-spin h-3.5 w-3.5 text-primary flex-shrink-0" fill="none" viewBox="0 0 24 24">
+                                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+                              </svg>
+                            )}
+                            {item.status === 'success' && (
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 flex-shrink-0" />
+                            )}
+                            {item.status === 'skipped' && (
+                              <AlertTriangle className="w-3.5 h-3.5 text-amber-500 flex-shrink-0" />
+                            )}
+                            {item.status === 'error' && (
+                              <AlertTriangle className="w-3.5 h-3.5 text-red-500 flex-shrink-0" />
+                            )}
+                            {item.status === 'pending' && (
+                              <span className="w-2 h-2 rounded-full bg-slate-300 mx-0.5 flex-shrink-0" />
+                            )}
+                            <span className="font-bold text-slate-800 truncate">
+                              {item.name}
+                            </span>
+                          </div>
+                          <span
+                            className={`truncate text-[11px] font-semibold flex-shrink-0 ${
+                              item.status === 'success'
+                                ? 'text-emerald-600'
+                                : item.status === 'skipped'
+                                  ? 'text-amber-600'
+                                  : item.status === 'error'
+                                    ? 'text-red-600'
+                                    : 'text-slate-400'
+                            }`}
+                            title={item.message}
+                          >
+                            {item.message}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="px-6 py-4 bg-slate-50 border-t border-slate-100 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={resetImportDialog}
+                  disabled={isImporting}
+                  className="px-4 py-2 text-xs font-bold text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors disabled:opacity-40"
+                >
+                  {importSummary ? 'Close' : 'Cancel'}
+                </button>
+                <button
+                  type="submit"
+                  disabled={isImporting || excelStores.length === 0}
+                  className="px-5 py-2.5 text-xs font-bold text-white bg-gradient-to-r from-primary to-secondary hover:from-[#7C3AED] hover:to-[#8B5CF6] rounded-xl transition-all shadow-md flex items-center justify-center gap-1.5 disabled:opacity-50"
+                >
+                  {isImporting && (
+                    <svg className="animate-spin h-3.5 w-3.5 text-white" fill="none" viewBox="0 0 24 24">
+                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+                    </svg>
+                  )}
+                  {isImporting
+                    ? 'Adding Stores...'
+                    : excelStores.length > 0
+                      ? `Import ${excelStores.length} Stores`
+                      : 'Import Stores'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
