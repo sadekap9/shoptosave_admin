@@ -560,12 +560,42 @@ const StoresView = ({ triggerToast }) => {
     }
   };
 
+  const handleExportStoreVouchers = () => {
+    const storeVouchers = selectedStore?.vouchers || [];
+    const rows = [
+      ['Voucher SKU', 'Category ID', 'Category Name', 'Gift Card Name'],
+      ...(storeVouchers.length > 0
+        ? storeVouchers.map((v) => [
+            v.sku || '',
+            v.category_id || '',
+            categoriesList.find((c) => String(c.id) === String(v.category_id))?.category_name || '',
+            v.gift_card_name || ''
+          ])
+        : [['EGCGBAB001', categoriesList[0]?.id || 1, categoriesList[0]?.category_name || 'Food', 'Sample Gift Card']])
+    ];
+    const worksheet = XLSX.utils.aoa_to_sheet(rows);
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'GiftCards');
+    const safeName = (selectedStore?.name || 'store').replace(/[^a-z0-9]+/gi, '_').toLowerCase();
+    XLSX.writeFile(workbook, `${safeName}_gift_cards.xlsx`);
+    triggerToast(
+      storeVouchers.length > 0
+        ? `Exported ${storeVouchers.length} gift cards for ${selectedStore?.name}`
+        : `Exported sample gift card sheet for ${selectedStore?.name}`,
+      'success'
+    );
+  };
+
   const resetVoucherImportDialog = () => {
+    const hadAdded = voucherImportSummary && voucherImportSummary.success > 0;
     setExcelVouchers([]);
     setVoucherExcelFileName('');
     setVoucherImportResults([]);
     setVoucherImportSummary(null);
     setOpenVoucherImportDialog(false);
+    if (hadAdded) {
+      setVoucherFormMode(null);
+    }
   };
 
   const handleVoucherExcelChange = async (e) => {
@@ -907,24 +937,51 @@ const StoresView = ({ triggerToast }) => {
   if (viewMode === 'vouchers') {
     return (
       <div className="w-full max-w-full box-border animate-fadeIn">
-        {/* Header with Title & Back Button */}
-        <div className="flex items-center gap-3 mb-6">
-          <button
-            onClick={() => setViewMode('list')}
-            className="p-2.5 text-[#8B5CF6] hover:bg-violet-50 rounded-xl transition-all flex-shrink-0"
-            title="Back to Stores"
-          >
-            <ArrowLeft className="w-5 h-5" />
-          </button>
-          
-          <div className="w-8 h-8 rounded-xl bg-violet-100/60 text-[#8B5CF6] flex items-center justify-center flex-shrink-0 shadow-sm">
-            <Store className="w-4 h-4" />
+        {/* Header with Title & Back Button + Excel Actions */}
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+          <div className="flex items-center gap-3">
+            <button
+              onClick={() => setViewMode('list')}
+              className="p-2.5 text-[#8B5CF6] hover:bg-violet-50 rounded-xl transition-all flex-shrink-0"
+              title="Back to Stores"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
+            
+            <div className="w-8 h-8 rounded-xl bg-violet-100/60 text-[#8B5CF6] flex items-center justify-center flex-shrink-0 shadow-sm">
+              <Store className="w-4 h-4" />
+            </div>
+            <div>
+              <h2 className="text-2xl font-extrabold text-slate-900 tracking-tight leading-none">
+                {selectedStore?.name}
+              </h2>
+              <span className="text-[10px] font-extrabold text-slate-400 mt-1 block">Store ID: {selectedStore?.id}</span>
+            </div>
           </div>
-          <div>
-            <h2 className="text-2xl font-extrabold text-slate-900 tracking-tight leading-none">
-              {selectedStore?.name}
-            </h2>
-            <span className="text-[10px] font-extrabold text-slate-400 mt-1 block">Store ID: {selectedStore?.id}</span>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleExportStoreVouchers}
+              className="flex items-center gap-2 border border-slate-200 bg-white hover:border-[#6D28D9] hover:bg-[#F5F3FF] hover:text-[#6D28D9] text-slate-600 px-4 py-2 text-xs font-bold rounded-xl transition-all shadow-sm"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export Excel
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setExcelVouchers([]);
+                setVoucherExcelFileName('');
+                setVoucherImportResults([]);
+                setVoucherImportSummary(null);
+                setOpenVoucherImportDialog(true);
+              }}
+              className="flex items-center gap-2 border border-primary/30 bg-primary/5 text-primary hover:bg-primary hover:text-white px-4 py-2 text-xs font-bold rounded-xl transition-all shadow-sm"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              Import Excel
+            </button>
           </div>
         </div>
 
@@ -942,20 +999,6 @@ const StoresView = ({ triggerToast }) => {
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setExcelVouchers([]);
-                      setVoucherExcelFileName('');
-                      setVoucherImportResults([]);
-                      setVoucherImportSummary(null);
-                      setOpenVoucherImportDialog(true);
-                    }}
-                    className="flex items-center gap-2 border border-primary/30 bg-primary/5 text-primary hover:bg-primary hover:text-white px-4 py-2 text-xs font-bold rounded-xl transition-all"
-                  >
-                    <Upload className="w-3.5 h-3.5" />
-                    Import Excel
-                  </button>
                   <button
                     type="button"
                     onClick={handleOpenAddVoucher}

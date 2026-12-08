@@ -3,10 +3,6 @@ import * as XLSX from 'xlsx';
 import { storeService, categoryService } from '../services/adminService';
 import PaginationControls from './PaginationControls';
 import {
-  extractGiftCardsFromWorkbook,
-  downloadGiftCardSampleExcel
-} from '../utils/giftCardExcel';
-import {
   Tag,
   ShoppingBag,
   Eye,
@@ -19,9 +15,7 @@ import {
   Edit3,
   Upload,
   Download,
-  X,
-  CheckCircle2,
-  AlertTriangle
+  X
 } from 'lucide-react';
 
 const getBrandGradient = (brandName) => {
@@ -74,18 +68,9 @@ const GiftCardCatalogView = ({ triggerToast }) => {
   const [openDeleteDialog, setOpenDeleteDialog] = useState(false);
   const [cardToDelete, setCardToDelete] = useState(null);
 
-  // Stores & Categories for Import / Edit
+  // Stores & Categories for Export / Edit
   const [storesList, setStoresList] = useState([]);
   const [categoriesList, setCategoriesList] = useState([]);
-
-  // Excel Import Dialog state
-  const [openImportDialog, setOpenImportDialog] = useState(false);
-  const [importDefaultStoreId, setImportDefaultStoreId] = useState('');
-  const [excelCards, setExcelCards] = useState([]);
-  const [excelFileName, setExcelFileName] = useState('');
-  const [isImporting, setIsImporting] = useState(false);
-  const [importResults, setImportResults] = useState([]);
-  const [importSummary, setImportSummary] = useState(null);
 
   // Edit Gift Card Dialog state (for adding picture / editing mapping)
   const [openEditDialog, setOpenEditDialog] = useState(false);
@@ -252,178 +237,6 @@ const GiftCardCatalogView = ({ triggerToast }) => {
     );
   };
 
-  const resetImportDialog = () => {
-    setExcelCards([]);
-    setExcelFileName('');
-    setImportResults([]);
-    setImportSummary(null);
-    setOpenImportDialog(false);
-  };
-
-  const handleGiftCardExcelChange = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    try {
-      const buffer = await file.arrayBuffer();
-      const workbook = XLSX.read(buffer, { type: 'array' });
-      const extracted = extractGiftCardsFromWorkbook(workbook, categoriesList, storesList);
-
-      if (extracted.length === 0) {
-        triggerToast('No gift card rows found. Include "Voucher SKU" and "Category ID" columns.', 'warning');
-        setExcelCards([]);
-        setExcelFileName('');
-        e.target.value = '';
-        return;
-      }
-
-      setExcelCards(extracted);
-      setExcelFileName(file.name);
-      setImportResults([]);
-      setImportSummary(null);
-    } catch (err) {
-      console.error('Failed to read gift card Excel file:', err);
-      triggerToast('Could not read file. Please upload a valid .xlsx, .xls, or .csv file.', 'error');
-      setExcelCards([]);
-      setExcelFileName('');
-    } finally {
-      e.target.value = '';
-    }
-  };
-
-  const handleImportGiftCardsSubmit = async (e) => {
-    e.preventDefault();
-    if (excelCards.length === 0) {
-      triggerToast('Please upload an Excel or CSV file first', 'warning');
-      return;
-    }
-
-    const needsDefaultStore = excelCards.some((c) => !c.storeId);
-    if (needsDefaultStore && !importDefaultStoreId) {
-      triggerToast('Please select a Store for the gift cards', 'warning');
-      return;
-    }
-
-    const existingSkuSet = new Set(
-      catalog.map((c) => c.raw?.sku?.trim().toLowerCase()).filter(Boolean)
-    );
-
-    setImportResults(
-      excelCards.map((item) => ({
-        sku: item.sku,
-        status: 'pending',
-        message: 'Waiting...'
-      }))
-    );
-    setImportSummary(null);
-    setIsImporting(true);
-
-    let successCount = 0;
-    let skippedCount = 0;
-    let failedCount = 0;
-
-    try {
-      for (let i = 0; i < excelCards.length; i++) {
-        const item = excelCards[i];
-        const targetStoreId = item.storeId || Number(importDefaultStoreId);
-
-        if (existingSkuSet.has(item.sku.toLowerCase())) {
-          skippedCount++;
-          setImportResults((prev) =>
-            prev.map((row, idx) =>
-              idx === i ? { ...row, status: 'skipped', message: 'Already exists' } : row
-            )
-          );
-          continue;
-        }
-
-        if (!item.categoryId) {
-          failedCount++;
-          setImportResults((prev) =>
-            prev.map((row, idx) =>
-              idx === i
-                ? { ...row, status: 'error', message: `Invalid Category ID (${item.rawCategory || 'empty'})` }
-                : row
-            )
-          );
-          continue;
-        }
-
-        setImportResults((prev) =>
-          prev.map((row, idx) =>
-            idx === i ? { ...row, status: 'adding', message: 'Adding...' } : row
-          )
-        );
-
-        try {
-          const response = await storeService.addVoucher(targetStoreId, item.sku, item.categoryId, null);
-          if (response && response.success) {
-            existingSkuSet.add(item.sku.toLowerCase());
-            successCount++;
-            setImportResults((prev) =>
-              prev.map((row, idx) =>
-                idx === i ? { ...row, status: 'success', message: 'Added (edit to add picture)' } : row
-              )
-            );
-          } else {
-            const msg = response?.errors?.[0]?.message || response?.message || 'Failed to add gift card';
-            if (msg.toLowerCase().includes('unique')) {
-              skippedCount++;
-              setImportResults((prev) =>
-                prev.map((row, idx) =>
-                  idx === i ? { ...row, status: 'skipped', message: 'Already exists' } : row
-                )
-              );
-            } else {
-              failedCount++;
-              setImportResults((prev) =>
-                prev.map((row, idx) =>
-                  idx === i ? { ...row, status: 'error', message: msg } : row
-                )
-              );
-            }
-          }
-        } catch (err) {
-          const msg = err.data?.errors?.[0]?.message || err.data?.message || err.message || 'Failed to add gift card';
-          if (msg.toLowerCase().includes('unique')) {
-            skippedCount++;
-            setImportResults((prev) =>
-              prev.map((row, idx) =>
-                idx === i ? { ...row, status: 'skipped', message: 'Already exists' } : row
-              )
-            );
-          } else {
-            failedCount++;
-            setImportResults((prev) =>
-              prev.map((row, idx) =>
-                idx === i ? { ...row, status: 'error', message: msg } : row
-              )
-            );
-          }
-        }
-      }
-
-      setImportSummary({
-        total: excelCards.length,
-        success: successCount,
-        skipped: skippedCount,
-        failed: failedCount
-      });
-
-      if (successCount > 0) {
-        await fetchData();
-      }
-
-      const toastType = failedCount > 0 && successCount === 0 ? 'error' : 'success';
-      triggerToast(
-        `Gift card import finished: ${successCount} added, ${skippedCount} skipped, ${failedCount} failed`,
-        toastType
-      );
-    } finally {
-      setIsImporting(false);
-    }
-  };
-
   useEffect(() => {
     const now = Date.now();
     if (now - lastFetchTime > 500) {
@@ -498,14 +311,6 @@ const GiftCardCatalogView = ({ triggerToast }) => {
   useEffect(() => {
     setCurrentPage(1);
   }, [activeTab]);
-
-  const existingSkuLookup = new Set(
-    catalog.map((c) => c.raw?.sku?.trim().toLowerCase()).filter(Boolean)
-  );
-  const alreadyExistsPreviewCount = excelCards.filter((item) =>
-    existingSkuLookup.has(item.sku.toLowerCase())
-  ).length;
-  const newCardsPreviewCount = excelCards.length - alreadyExistsPreviewCount;
 
   const filteredCatalog = catalog.filter((card) => {
     const matchesTab = activeTab === 0 ? card.allowBuy : card.allowSell;
@@ -727,23 +532,6 @@ const GiftCardCatalogView = ({ triggerToast }) => {
           >
             <Download className="w-4 h-4" />
             Export Gift Cards
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setExcelCards([]);
-              setExcelFileName('');
-              setImportResults([]);
-              setImportSummary(null);
-              if (!importDefaultStoreId && storesList.length > 0) {
-                setImportDefaultStoreId(String(storesList[0].id));
-              }
-              setOpenImportDialog(true);
-            }}
-            className="flex items-center gap-2 text-white bg-gradient-to-r from-primary to-secondary hover:from-[#7C3AED] hover:to-[#8B5CF6] px-4 py-2 text-xs font-bold rounded-xl transition-all shadow-[0_4px_14px_rgba(109,40,217,0.25)]"
-          >
-            <Upload className="w-4 h-4" />
-            Import Excel
           </button>
         </div>
       </div>
@@ -1127,210 +915,6 @@ const GiftCardCatalogView = ({ triggerToast }) => {
                   className="px-5 py-2 text-xs font-bold text-white bg-gradient-to-r from-primary to-secondary hover:from-[#7C3AED] hover:to-[#8B5CF6] rounded-xl shadow-md disabled:opacity-50"
                 >
                   {isSavingEdit ? 'Saving...' : 'Save Changes'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Import Gift Cards from Excel Dialog */}
-      {openImportDialog && (
-        <div className="fixed inset-0 z-[1500] flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-[4px] animate-fadeIn">
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-lg overflow-hidden animate-slideUp flex flex-col max-h-[90vh]">
-            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-white">
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
-                  <Upload className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="text-sm font-extrabold text-slate-900">Import Gift Cards from Excel</h3>
-                  <p className="text-[11px] text-slate-400 font-semibold">
-                    Added without pictures — click Edit on any gift card afterward to upload its picture.
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={resetImportDialog}
-                disabled={isImporting}
-                className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors disabled:opacity-40"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleImportGiftCardsSubmit} className="flex flex-col overflow-hidden">
-              <div className="p-6 space-y-4 overflow-y-auto">
-                <div className="flex flex-col gap-1.5">
-                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
-                    Store (for rows without Store ID) *
-                  </label>
-                  <select
-                    disabled={isImporting}
-                    value={importDefaultStoreId}
-                    onChange={(e) => setImportDefaultStoreId(e.target.value)}
-                    className="w-full px-3.5 py-2 text-sm rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-primary outline-none text-slate-800 font-semibold"
-                  >
-                    <option value="">-- Choose Store --</option>
-                    {storesList.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.store_name} (ID: {s.id})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="flex items-center justify-between">
-                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
-                    Upload Gift Card Sheet (.xlsx, .xls, .csv) *
-                  </label>
-                  <button
-                    type="button"
-                    onClick={downloadGiftCardSampleExcel}
-                    disabled={isImporting}
-                    className="text-[10px] font-bold text-primary hover:underline"
-                  >
-                    Download Sample .xlsx
-                  </button>
-                </div>
-
-                <label className={`w-full py-5 px-4 flex flex-col items-center justify-center gap-1.5 text-xs font-semibold border-2 border-dashed rounded-xl transition-all ${
-                  isImporting
-                    ? 'opacity-50 cursor-not-allowed border-slate-200 bg-slate-50 text-slate-400'
-                    : 'cursor-pointer border-slate-250 hover:border-primary/50 hover:bg-violet-50/20 bg-slate-50/60 text-slate-600'
-                }`}>
-                  {excelFileName ? (
-                    <FileText className="w-6 h-6 text-primary" />
-                  ) : (
-                    <Upload className="w-6 h-6 text-slate-400" />
-                  )}
-                  <span className="font-bold text-slate-700 text-center break-all">
-                    {excelFileName || 'Click to choose Excel or CSV file'}
-                  </span>
-                  <span className="text-[10px] text-slate-400 font-medium text-center">
-                    Columns: "Voucher SKU" and "Category ID" (optional "Store ID"). Duplicate SKUs are skipped.
-                  </span>
-                  <input
-                    type="file"
-                    hidden
-                    disabled={isImporting}
-                    accept=".xlsx,.xls,.csv"
-                    onChange={handleGiftCardExcelChange}
-                  />
-                </label>
-
-                {excelCards.length > 0 && (
-                  <div className="flex items-center justify-between px-3 py-2 rounded-lg bg-slate-50 border border-slate-200/80 text-[11px]">
-                    <span className="font-bold text-slate-700">
-                      {excelCards.length} {excelCards.length === 1 ? 'gift card' : 'gift cards'} found
-                      {alreadyExistsPreviewCount > 0 && (
-                        <span className="text-amber-600">
-                          {' '}({alreadyExistsPreviewCount} already exist, {newCardsPreviewCount} new)
-                        </span>
-                      )}
-                    </span>
-                    {!isImporting && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setExcelCards([]);
-                          setExcelFileName('');
-                          setImportResults([]);
-                          setImportSummary(null);
-                        }}
-                        className="text-red-500 font-bold hover:underline"
-                      >
-                        Clear
-                      </button>
-                    )}
-                  </div>
-                )}
-
-                {importResults.length > 0 && (
-                  <div className="space-y-2 pt-1">
-                    <div className="flex items-center justify-between text-[11px] font-bold text-slate-600">
-                      <span>
-                        {importSummary
-                          ? `Completed: ${importSummary.success} added, ${importSummary.skipped} skipped, ${importSummary.failed} failed`
-                          : `Adding ${importResults.filter((r) => r.status !== 'pending' && r.status !== 'adding').length} of ${importResults.length}...`}
-                      </span>
-                    </div>
-                    <div className="max-h-48 overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100 bg-slate-50/50">
-                      {importResults.map((item) => (
-                        <div
-                          key={item.sku}
-                          className="px-3 py-2 flex items-center justify-between gap-2 text-xs"
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            {item.status === 'adding' && (
-                              <svg className="animate-spin h-3.5 w-3.5 text-primary flex-shrink-0" fill="none" viewBox="0 0 24 24">
-                                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-                              </svg>
-                            )}
-                            {item.status === 'success' && (
-                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 flex-shrink-0" />
-                            )}
-                            {item.status === 'skipped' && (
-                              <AlertTriangle className="w-3.5 h-3.5 text-amber-500 flex-shrink-0" />
-                            )}
-                            {item.status === 'error' && (
-                              <AlertTriangle className="w-3.5 h-3.5 text-red-500 flex-shrink-0" />
-                            )}
-                            {item.status === 'pending' && (
-                              <span className="w-2 h-2 rounded-full bg-slate-300 mx-0.5 flex-shrink-0" />
-                            )}
-                            <span className="font-mono font-bold text-slate-800 flex-shrink-0">
-                              {item.sku}
-                            </span>
-                          </div>
-                          <span
-                            className={`truncate text-[11px] font-semibold ${
-                              item.status === 'success'
-                                ? 'text-emerald-600'
-                                : item.status === 'skipped'
-                                  ? 'text-amber-600'
-                                  : item.status === 'error'
-                                    ? 'text-red-600'
-                                    : 'text-slate-400'
-                            }`}
-                            title={item.message}
-                          >
-                            {item.message}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              <div className="px-6 py-4 bg-slate-50 border-t border-slate-100 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={resetImportDialog}
-                  disabled={isImporting}
-                  className="px-4 py-2 text-xs font-bold text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors disabled:opacity-40"
-                >
-                  {importSummary ? 'Close' : 'Cancel'}
-                </button>
-                <button
-                  type="submit"
-                  disabled={isImporting || excelCards.length === 0}
-                  className="px-5 py-2.5 text-xs font-bold text-white bg-gradient-to-r from-primary to-secondary hover:from-[#7C3AED] hover:to-[#8B5CF6] rounded-xl transition-all shadow-md flex items-center justify-center gap-1.5 disabled:opacity-50"
-                >
-                  {isImporting && (
-                    <svg className="animate-spin h-3.5 w-3.5 text-white" fill="none" viewBox="0 0 24 24">
-                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-                    </svg>
-                  )}
-                  {isImporting
-                    ? 'Adding Gift Cards...'
-                    : excelCards.length > 0
-                      ? `Import ${excelCards.length} Gift Cards`
-                      : 'Import Gift Cards'}
                 </button>
               </div>
             </form>
