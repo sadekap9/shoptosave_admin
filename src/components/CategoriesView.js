@@ -84,7 +84,7 @@ const CategoriesView = ({ triggerToast }) => {
       if (response && response.success && response.result && response.result.data) {
         const mappedCategories = response.result.data.map((cat) => {
           return {
-            id: `CAT-${String(cat.id).padStart(3, '0')}`,
+            id: String(cat.id),
             dbId: cat.id,
             name: cat.category_name,
             logo: cat.logo || '',
