@@ -541,20 +541,20 @@ const CouponsView = ({ triggerToast }) => {
 
                           {/* Actions */}
                           <td className="px-5 py-4 whitespace-nowrap text-right pr-6">
-                            <div className="flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 transition-all duration-200">
+                            <div className="flex items-center justify-end gap-1.5">
                               <button
                                 onClick={() => handleEditClick(coupon)}
-                                className="p-2 text-slate-300 hover:text-[#8B5CF6] hover:bg-violet-50 rounded-lg transition-all duration-200"
+                                className="w-8 h-8 flex items-center justify-center rounded-lg bg-violet-50 text-[#8B5CF6] hover:bg-[#8B5CF6] hover:text-white transition-all duration-200"
                                 title="Edit Coupon"
                               >
-                                <Pencil className="w-4 h-4" />
+                                <Pencil className="w-3.5 h-3.5" />
                               </button>
                               <button
                                 onClick={() => setDeleteTarget(coupon)}
-                                className="p-2 text-slate-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-all duration-200"
+                                className="w-8 h-8 flex items-center justify-center rounded-lg bg-red-50 text-red-600 hover:bg-red-500 hover:text-white transition-all duration-200"
                                 title="Delete Coupon"
                               >
-                                <Trash2 className="w-4 h-4" />
+                                <Trash2 className="w-3.5 h-3.5" />
                               </button>
                             </div>
                           </td>

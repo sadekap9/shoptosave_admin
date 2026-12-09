@@ -639,151 +639,207 @@ const WoohooSyncView = ({ systemStatus, onSyncWoohoo, triggerToast }) => {
             </div>
             <form onSubmit={handleSyncSubmit} className="flex flex-col overflow-hidden">
               <div className="p-6 space-y-4 overflow-y-auto">
-                {/* Mode Toggle: Single SKU vs Excel Upload */}
-                <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 border border-slate-200/70">
-                  <button
-                    type="button"
-                    disabled={isSyncing}
-                    onClick={() => {
-                      setSyncMode('single');
-                      setSyncResults([]);
-                      setSyncSummary(null);
-                    }}
-                    className={`py-2 px-3 rounded-lg text-xs font-bold transition-all ${
-                      syncMode === 'single'
-                        ? 'bg-white text-primary shadow-sm'
-                        : 'text-slate-500 hover:text-slate-800'
-                    }`}
-                  >
-                    Single SKU
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isSyncing}
-                    onClick={() => {
-                      setSyncMode('excel');
-                      setSyncResults([]);
-                      setSyncSummary(null);
-                    }}
-                    className={`py-2 px-3 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
-                      syncMode === 'excel'
-                        ? 'bg-white text-primary shadow-sm'
-                        : 'text-slate-500 hover:text-slate-800'
-                    }`}
-                  >
-                    <Upload className="w-3.5 h-3.5" />
-                    Upload Excel / CSV
-                  </button>
-                </div>
-
-                <div className="flex flex-col gap-1.5">
-                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
-                    API Provider *
-                  </label>
-                  <select
-                    disabled={isSyncing}
-                    value={providerSelect}
-                    onChange={(e) => setProviderSelect(e.target.value)}
-                    className="w-full px-3.5 py-2 text-sm rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-primary focus:ring-2 focus:ring-primary/10 outline-none transition-all duration-200 text-slate-800"
-                  >
-                    <option value="1">Woohoo 1</option>
-                    <option value="2">Woohoo 2</option>
-                  </select>
-                </div>
-
-                {syncMode === 'single' ? (
-                  <div className="flex flex-col gap-1.5">
-                    <div className="flex items-center justify-between">
-                      <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
-                        Woohoo SKU Code *
-                      </label>
-                      {alreadySyncedPreviewCount > 0 && (
-                        <span className="text-[10px] font-bold text-amber-600">
-                          Already synced
-                        </span>
-                      )}
-                    </div>
-                    <input
-                      type="text"
-                      required
-                      disabled={isSyncing}
-                      placeholder="e.g. EGCGBAB001"
-                      value={skuInput}
-                      onChange={(e) => {
-                        setSkuInput(e.target.value);
-                        if (syncResults.length > 0) {
-                          setSyncResults([]);
-                          setSyncSummary(null);
-                        }
-                      }}
-                      className="w-full px-3.5 py-2 text-sm font-mono rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-primary focus:ring-2 focus:ring-primary/10 outline-none transition-all duration-200 text-slate-800"
-                    />
-                  </div>
-                ) : (
-                  <div className="flex flex-col gap-2">
-                    <div className="flex items-center justify-between">
-                      <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
-                        Upload SKU Sheet (.xlsx, .xls, .csv) *
-                      </label>
+                {!syncSummary && (
+                  <>
+                    {/* Mode Toggle: Single SKU vs Excel Upload */}
+                    <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 border border-slate-200/70">
                       <button
                         type="button"
-                        onClick={handleDownloadSampleExcel}
                         disabled={isSyncing}
-                        className="text-[10px] font-bold text-primary hover:underline"
+                        onClick={() => {
+                          setSyncMode('single');
+                          setSyncResults([]);
+                          setSyncSummary(null);
+                        }}
+                        className={`py-2 px-3 rounded-lg text-xs font-bold transition-all ${
+                          syncMode === 'single'
+                            ? 'bg-white text-primary shadow-sm'
+                            : 'text-slate-500 hover:text-slate-800'
+                        }`}
                       >
-                        Download Sample .xlsx
+                        Single SKU
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isSyncing}
+                        onClick={() => {
+                          setSyncMode('excel');
+                          setSyncResults([]);
+                          setSyncSummary(null);
+                        }}
+                        className={`py-2 px-3 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+                          syncMode === 'excel'
+                            ? 'bg-white text-primary shadow-sm'
+                            : 'text-slate-500 hover:text-slate-800'
+                        }`}
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        Upload Excel / CSV
                       </button>
                     </div>
 
-                    <label className={`w-full py-5 px-4 flex flex-col items-center justify-center gap-1.5 text-xs font-semibold border-2 border-dashed rounded-xl transition-all ${
-                      isSyncing
-                        ? 'opacity-50 cursor-not-allowed border-slate-200 bg-slate-50 text-slate-400'
-                        : 'cursor-pointer border-slate-250 hover:border-primary/50 hover:bg-violet-50/20 bg-slate-50/60 text-slate-600'
-                    }`}>
-                      {excelFileName ? (
-                        <FileText className="w-6 h-6 text-primary" />
-                      ) : (
-                        <Upload className="w-6 h-6 text-slate-400" />
-                      )}
-                      <span className="font-bold text-slate-700 text-center break-all">
-                        {excelFileName || 'Click to choose Excel or CSV file'}
-                      </span>
-                      <span className="text-[10px] text-slate-400 font-medium text-center">
-                        Put all SKUs in a column titled "SKU" (or Column A). Duplicate SKUs are skipped automatically.
-                      </span>
-                      <input
-                        type="file"
-                        hidden
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                        API Provider *
+                      </label>
+                      <select
                         disabled={isSyncing}
-                        accept=".xlsx,.xls,.csv"
-                        onChange={handleExcelFileChange}
-                      />
-                    </label>
+                        value={providerSelect}
+                        onChange={(e) => setProviderSelect(e.target.value)}
+                        className="w-full px-3.5 py-2 text-sm rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-primary focus:ring-2 focus:ring-primary/10 outline-none transition-all duration-200 text-slate-800"
+                      >
+                        <option value="1">Woohoo 1</option>
+                        <option value="2">Woohoo 2</option>
+                      </select>
+                    </div>
 
-                    {excelSkus.length > 0 && (
-                      <div className="flex items-center justify-between px-3 py-2 rounded-lg bg-slate-50 border border-slate-200/80 text-[11px]">
-                        <span className="font-bold text-slate-700">
-                          {excelSkus.length} {excelSkus.length === 1 ? 'SKU' : 'SKUs'} found
+                    {syncMode === 'single' ? (
+                      <div className="flex flex-col gap-1.5">
+                        <div className="flex items-center justify-between">
+                          <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                            Woohoo SKU Code *
+                          </label>
                           {alreadySyncedPreviewCount > 0 && (
-                            <span className="text-amber-600">
-                              {' '}({alreadySyncedPreviewCount} already synced, {newSkusPreviewCount} new)
+                            <span className="text-[10px] font-bold text-amber-600">
+                              Already synced
                             </span>
                           )}
-                        </span>
-                        {!isSyncing && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setExcelSkus([]);
-                              setExcelFileName('');
+                        </div>
+                        <input
+                          type="text"
+                          required
+                          disabled={isSyncing}
+                          placeholder="e.g. EGCGBAB001"
+                          value={skuInput}
+                          onChange={(e) => {
+                            setSkuInput(e.target.value);
+                            if (syncResults.length > 0) {
                               setSyncResults([]);
                               setSyncSummary(null);
-                            }}
-                            className="text-red-500 font-bold hover:underline"
+                            }
+                          }}
+                          className="w-full px-3.5 py-2 text-sm font-mono rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-primary focus:ring-2 focus:ring-primary/10 outline-none transition-all duration-200 text-slate-800"
+                        />
+                      </div>
+                    ) : (
+                      <div className="flex flex-col gap-2">
+                        <div className="flex items-center justify-between">
+                          <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                            Upload SKU Sheet (.xlsx, .xls, .csv) *
+                          </label>
+                          <button
+                            type="button"
+                            onClick={handleDownloadSampleExcel}
+                            disabled={isSyncing}
+                            className="text-[10px] font-bold text-primary hover:underline"
                           >
-                            Clear
+                            Download Sample .xlsx
                           </button>
+                        </div>
+
+                        <label className={`w-full py-5 px-4 flex flex-col items-center justify-center gap-1.5 text-xs font-semibold border-2 border-dashed rounded-xl transition-all ${
+                          isSyncing
+                            ? 'opacity-50 cursor-not-allowed border-slate-200 bg-slate-50 text-slate-400'
+                            : 'cursor-pointer border-slate-250 hover:border-primary/50 hover:bg-violet-50/20 bg-slate-50/60 text-slate-600'
+                        }`}>
+                          {excelFileName ? (
+                            <FileText className="w-6 h-6 text-primary" />
+                          ) : (
+                            <Upload className="w-6 h-6 text-slate-400" />
+                          )}
+                          <span className="font-bold text-slate-700 text-center break-all">
+                            {excelFileName || 'Click to choose Excel or CSV file'}
+                          </span>
+                          <span className="text-[10px] text-slate-400 font-medium text-center">
+                            Put all SKUs in a column titled "SKU" (or Column A). Duplicate SKUs are skipped automatically.
+                          </span>
+                          <input
+                            type="file"
+                            hidden
+                            disabled={isSyncing}
+                            accept=".xlsx,.xls,.csv"
+                            onChange={handleExcelFileChange}
+                          />
+                        </label>
+
+                        {excelSkus.length > 0 && (
+                          <div className="flex items-center justify-between px-3 py-2 rounded-lg bg-slate-50 border border-slate-200/80 text-[11px]">
+                            <span className="font-bold text-slate-700">
+                              {excelSkus.length} {excelSkus.length === 1 ? 'SKU' : 'SKUs'} found
+                              {alreadySyncedPreviewCount > 0 && (
+                                <span className="text-amber-600">
+                                  {' '}({alreadySyncedPreviewCount} already synced, {newSkusPreviewCount} new)
+                                </span>
+                              )}
+                            </span>
+                            {!isSyncing && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setExcelSkus([]);
+                                  setExcelFileName('');
+                                  setSyncResults([]);
+                                  setSyncSummary(null);
+                                }}
+                                className="text-red-500 font-bold hover:underline"
+                              >
+                                Clear
+                              </button>
+                            )}
+                          </div>
                         )}
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {syncSummary && (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-3 gap-2.5">
+                      <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200/70 text-center">
+                        <span className="text-[10px] font-bold text-emerald-700 uppercase block">
+                          Added
+                        </span>
+                        <span className="text-lg font-extrabold text-emerald-600">
+                          {syncSummary.success}
+                        </span>
+                      </div>
+                      <div className="p-3 rounded-xl bg-amber-50 border border-amber-200/70 text-center">
+                        <span className="text-[10px] font-bold text-amber-700 uppercase block">
+                          Already Synced
+                        </span>
+                        <span className="text-lg font-extrabold text-amber-600">
+                          {syncSummary.skipped}
+                        </span>
+                      </div>
+                      <div className="p-3 rounded-xl bg-red-50 border border-red-200/70 text-center">
+                        <span className="text-[10px] font-bold text-red-700 uppercase block">
+                          Invalid SKUs
+                        </span>
+                        <span className="text-lg font-extrabold text-red-600">
+                          {syncSummary.failed}
+                        </span>
+                      </div>
+                    </div>
+
+                    {syncSummary.failed > 0 && (
+                      <div className="p-3 rounded-xl bg-red-50/70 border border-red-200 space-y-1.5">
+                        <span className="text-[11px] font-extrabold text-red-700 block">
+                          Invalid / Failed SKUs ({syncSummary.failed}):
+                        </span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {syncResults
+                            .filter((r) => r.status === 'error')
+                            .map((r) => (
+                              <span
+                                key={`invalid-${r.sku}`}
+                                title={r.message}
+                                className="px-2 py-0.5 rounded-md bg-white border border-red-200 font-mono text-[11px] font-bold text-red-600"
+                              >
+                                {r.sku}
+                              </span>
+                            ))}
+                        </div>
                       </div>
                     )}
                   </div>
@@ -852,27 +908,29 @@ const WoohooSyncView = ({ systemStatus, onSyncWoohoo, triggerToast }) => {
                   type="button"
                   onClick={resetSyncDialog}
                   disabled={isSyncing}
-                  className="px-4 py-2 text-xs font-bold text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors disabled:opacity-40"
+                  className="px-5 py-2 text-xs font-bold text-slate-600 hover:text-slate-900 bg-white border border-slate-200 hover:bg-slate-100 rounded-xl transition-colors disabled:opacity-40"
                 >
                   {syncSummary ? 'Close' : 'Cancel'}
                 </button>
-                <button
-                  type="submit"
-                  disabled={isSyncing || activeSkus.length === 0}
-                  className="px-5 py-2.5 text-xs font-bold text-white bg-gradient-to-r from-primary to-secondary hover:from-[#7C3AED] hover:to-[#8B5CF6] rounded-xl transition-all shadow-md flex items-center justify-center gap-1.5 disabled:opacity-50"
-                >
-                  {isSyncing && (
-                    <svg className="animate-spin h-3.5 w-3.5 text-white" fill="none" viewBox="0 0 24 24">
-                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-                    </svg>
-                  )}
-                  {isSyncing
-                    ? 'Syncing...'
-                    : activeSkus.length > 1
-                      ? `Sync ${activeSkus.length} SKUs`
-                      : 'Sync'}
-                </button>
+                {!syncSummary && (
+                  <button
+                    type="submit"
+                    disabled={isSyncing || activeSkus.length === 0}
+                    className="px-5 py-2.5 text-xs font-bold text-white bg-gradient-to-r from-primary to-secondary hover:from-[#7C3AED] hover:to-[#8B5CF6] rounded-xl transition-all shadow-md flex items-center justify-center gap-1.5 disabled:opacity-50"
+                  >
+                    {isSyncing && (
+                      <svg className="animate-spin h-3.5 w-3.5 text-white" fill="none" viewBox="0 0 24 24">
+                        <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                        <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+                      </svg>
+                    )}
+                    {isSyncing
+                      ? 'Syncing...'
+                      : activeSkus.length > 1
+                        ? `Sync ${activeSkus.length} SKUs`
+                        : 'Sync'}
+                  </button>
+                )}
               </div>
             </form>
           </div>
