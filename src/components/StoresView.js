@@ -3,7 +3,8 @@ import * as XLSX from 'xlsx';
 import { storeService, categoryService } from '../services/adminService';
 import {
   extractGiftCardsFromWorkbook,
-  downloadGiftCardSampleExcel
+  downloadGiftCardSampleExcel,
+  downloadFullGiftCardSampleExcel
 } from '../utils/giftCardExcel';
 import {
   Search,
@@ -12,6 +13,7 @@ import {
   Trash2,
   Store,
   Ticket,
+  Gift,
   ArrowLeft,
   Eye,
   PlusCircle,
@@ -202,7 +204,7 @@ const StoresView = ({ triggerToast }) => {
         }
       } catch (error) {
         console.error('Error loading data in StoresView:', error);
-        triggerToast('Failed to load stores or categories data', 'error');
+        triggerToast(`Failed to load stores or categories data${error?.message ? `: ${error.message}` : ''}`, 'error');
       }
     };
 
@@ -262,6 +264,14 @@ const StoresView = ({ triggerToast }) => {
   const [isImportingVouchers, setIsImportingVouchers] = useState(false);
   const [voucherImportResults, setVoucherImportResults] = useState([]);
   const [voucherImportSummary, setVoucherImportSummary] = useState(null);
+
+  // Global Gift Card Excel import states (Store ID + SKU + Category ID from Stores list)
+  const [openGlobalGcImportDialog, setOpenGlobalGcImportDialog] = useState(false);
+  const [globalGcRows, setGlobalGcRows] = useState([]);
+  const [globalGcFileName, setGlobalGcFileName] = useState('');
+  const [isImportingGlobalGc, setIsImportingGlobalGc] = useState(false);
+  const [globalGcResults, setGlobalGcResults] = useState([]);
+  const [globalGcSummary, setGlobalGcSummary] = useState(null);
 
   const handleAddSubmit = async (e) => {
     e.preventDefault();
@@ -755,6 +765,234 @@ const StoresView = ({ triggerToast }) => {
     } finally {
       setIsImportingVouchers(false);
     }
+  };
+
+  const resetGlobalGcImportDialog = () => {
+    setGlobalGcRows([]);
+    setGlobalGcFileName('');
+    setGlobalGcResults([]);
+    setGlobalGcSummary(null);
+    setOpenGlobalGcImportDialog(false);
+  };
+
+  const handleGlobalGcExcelChange = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    try {
+      const buffer = await file.arrayBuffer();
+      const workbook = XLSX.read(buffer, { type: 'array' });
+      const extracted = extractGiftCardsFromWorkbook(workbook, categoriesList, stores);
+
+      if (extracted.length === 0) {
+        triggerToast('No rows found. Include "Store ID", "SKU", and "Category ID" columns.', 'warning');
+        setGlobalGcRows([]);
+        setGlobalGcFileName('');
+        e.target.value = '';
+        return;
+      }
+
+      setGlobalGcRows(extracted);
+      setGlobalGcFileName(file.name);
+      setGlobalGcResults([]);
+      setGlobalGcSummary(null);
+    } catch (err) {
+      console.error('Failed to read gift card Excel file:', err);
+      triggerToast('Could not read file. Please upload a valid .xlsx, .xls, or .csv file.', 'error');
+      setGlobalGcRows([]);
+      setGlobalGcFileName('');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleGlobalGcImportSubmit = async (e) => {
+    e.preventDefault();
+    if (globalGcRows.length === 0) {
+      triggerToast('Please upload an Excel or CSV file first', 'warning');
+      return;
+    }
+
+    const existingSkuSet = new Set(
+      mappedSkus.map((s) => s?.trim().toLowerCase()).filter(Boolean)
+    );
+
+    setGlobalGcResults(
+      globalGcRows.map((item) => ({
+        sku: item.sku,
+        storeId: item.storeId || item.rawStore || '-',
+        categoryId: item.categoryId || item.rawCategory || '-',
+        status: 'pending',
+        message: 'Waiting...'
+      }))
+    );
+    setGlobalGcSummary(null);
+    setIsImportingGlobalGc(true);
+
+    let successCount = 0;
+    let skippedCount = 0;
+    let failedCount = 0;
+
+    try {
+      for (let i = 0; i < globalGcRows.length; i++) {
+        const item = globalGcRows[i];
+
+        if (existingSkuSet.has(item.sku.toLowerCase())) {
+          skippedCount++;
+          setGlobalGcResults((prev) =>
+            prev.map((row, idx) =>
+              idx === i ? { ...row, status: 'skipped', message: 'Already exists' } : row
+            )
+          );
+          continue;
+        }
+
+        if (!item.storeId) {
+          failedCount++;
+          setGlobalGcResults((prev) =>
+            prev.map((row, idx) =>
+              idx === i
+                ? { ...row, status: 'error', message: `Invalid Store ID (${item.rawStore || 'empty'})` }
+                : row
+            )
+          );
+          continue;
+        }
+
+        if (!item.categoryId) {
+          failedCount++;
+          setGlobalGcResults((prev) =>
+            prev.map((row, idx) =>
+              idx === i
+                ? { ...row, status: 'error', message: `Invalid Category ID (${item.rawCategory || 'empty'})` }
+                : row
+            )
+          );
+          continue;
+        }
+
+        setGlobalGcResults((prev) =>
+          prev.map((row, idx) =>
+            idx === i ? { ...row, status: 'adding', message: 'Adding...' } : row
+          )
+        );
+
+        try {
+          const response = await storeService.addVoucher(item.storeId, item.sku, item.categoryId, null);
+          if (response && response.success) {
+            existingSkuSet.add(item.sku.toLowerCase());
+            setMappedSkus((prev) => [...prev, item.sku]);
+            successCount++;
+            setGlobalGcResults((prev) =>
+              prev.map((row, idx) =>
+                idx === i ? { ...row, status: 'success', message: 'Added (edit to add picture)' } : row
+              )
+            );
+          } else {
+            const msg = response?.errors?.[0]?.message || response?.message || 'Failed to add gift card';
+            if (msg.toLowerCase().includes('unique')) {
+              skippedCount++;
+              setGlobalGcResults((prev) =>
+                prev.map((row, idx) =>
+                  idx === i ? { ...row, status: 'skipped', message: 'Already exists' } : row
+                )
+              );
+            } else {
+              failedCount++;
+              setGlobalGcResults((prev) =>
+                prev.map((row, idx) =>
+                  idx === i ? { ...row, status: 'error', message: msg } : row
+                )
+              );
+            }
+          }
+        } catch (err) {
+          const msg = err.data?.errors?.[0]?.message || err.data?.message || err.message || 'Failed to add gift card';
+          if (msg.toLowerCase().includes('unique')) {
+            skippedCount++;
+            setGlobalGcResults((prev) =>
+              prev.map((row, idx) =>
+                idx === i ? { ...row, status: 'skipped', message: 'Already exists' } : row
+              )
+            );
+          } else {
+            failedCount++;
+            setGlobalGcResults((prev) =>
+              prev.map((row, idx) =>
+                idx === i ? { ...row, status: 'error', message: msg } : row
+              )
+            );
+          }
+        }
+      }
+
+      setGlobalGcSummary({
+        total: globalGcRows.length,
+        success: successCount,
+        skipped: skippedCount,
+        failed: failedCount
+      });
+
+      if (successCount > 0) {
+        await fetchStoresList(categoriesList);
+      }
+
+      const toastType = failedCount > 0 && successCount === 0 ? 'error' : 'success';
+      triggerToast(
+        `Gift card import finished: ${successCount} added, ${skippedCount} skipped, ${failedCount} failed`,
+        toastType
+      );
+    } finally {
+      setIsImportingGlobalGc(false);
+    }
+  };
+
+  const handleDownloadGlobalGcReport = () => {
+    if (!globalGcSummary) return;
+
+    const statusLabels = {
+      success: 'Added',
+      skipped: 'Already Exists',
+      error: 'Invalid / Failed'
+    };
+
+    const workbook = XLSX.utils.book_new();
+    const summaryRows = [
+      ['Metric', 'Count'],
+      ['Total Processed', globalGcSummary.total],
+      ['Added', globalGcSummary.success],
+      ['Already Exists', globalGcSummary.skipped],
+      ['Invalid / Failed', globalGcSummary.failed],
+      ['Generated At', new Date().toLocaleString('en-IN')]
+    ];
+    XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(summaryRows), 'Summary');
+
+    const invalidRows = globalGcResults
+      .filter((r) => r.status === 'error')
+      .map((r) => [r.storeId, r.categoryId, r.sku, r.message || 'Invalid / Failed']);
+    if (invalidRows.length > 0) {
+      XLSX.utils.book_append_sheet(
+        workbook,
+        XLSX.utils.aoa_to_sheet([['Store ID', 'Category ID', 'SKU', 'Reason'], ...invalidRows]),
+        'Invalid SKUs'
+      );
+    }
+
+    const detailRows = globalGcResults.map((r) => [
+      r.storeId,
+      r.categoryId,
+      r.sku,
+      statusLabels[r.status] || r.status,
+      r.message || ''
+    ]);
+    XLSX.utils.book_append_sheet(
+      workbook,
+      XLSX.utils.aoa_to_sheet([['Store ID', 'Category ID', 'SKU', 'Status', 'Details'], ...detailRows]),
+      'All Results'
+    );
+
+    XLSX.writeFile(workbook, 'gift_card_import_report.xlsx');
+    triggerToast('Gift card import report downloaded (gift_card_import_report.xlsx)', 'success');
   };
 
   const handleOpenAddVoucher = () => {
@@ -1557,6 +1795,20 @@ const StoresView = ({ triggerToast }) => {
             Import Excel
           </button>
           <button
+            type="button"
+            onClick={() => {
+              setGlobalGcRows([]);
+              setGlobalGcFileName('');
+              setGlobalGcResults([]);
+              setGlobalGcSummary(null);
+              setOpenGlobalGcImportDialog(true);
+            }}
+            className="flex items-center gap-2 border border-emerald-500/30 bg-emerald-50 text-emerald-700 hover:bg-emerald-600 hover:text-white px-4 py-2.5 text-xs font-bold rounded-xl transition-all"
+          >
+            <Gift className="w-4 h-4" />
+            Import Gift Cards
+          </button>
+          <button
             onClick={() => setOpenAddDialog(true)}
             className="flex items-center gap-2 text-white bg-gradient-to-r from-primary to-secondary hover:from-[#7C3AED] hover:to-[#8B5CF6] px-4 py-2.5 text-xs font-bold rounded-xl transition-all shadow-[0_4px_14px_rgba(109,40,217,0.25)]"
           >
@@ -2236,6 +2488,257 @@ const StoresView = ({ triggerToast }) => {
                       ? `Import ${excelStores.length} Stores`
                       : 'Import Stores'}
                 </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* DIALOG 6: Bulk Import Gift Cards (Store ID + SKU + Category ID) */}
+      {openGlobalGcImportDialog && (
+        <div className="fixed inset-0 z-[1500] flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-[4px] animate-fadeIn">
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xl w-full max-w-lg overflow-hidden animate-slideUp flex flex-col max-h-[90vh]">
+            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-white">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
+                  <Gift className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-extrabold text-slate-900">Import Gift Cards from Excel</h3>
+                  <p className="text-[11px] text-slate-400 font-semibold">
+                    Upload a sheet with Store ID, SKU, and Category ID columns.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={resetGlobalGcImportDialog}
+                disabled={isImportingGlobalGc}
+                className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors disabled:opacity-40"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleGlobalGcImportSubmit} className="flex flex-col overflow-hidden">
+              <div className="p-6 space-y-4 overflow-y-auto">
+                {!globalGcSummary && (
+                  <div className="flex flex-col gap-2">
+                    <div className="flex items-center justify-between">
+                      <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                        Upload Gift Card Sheet (.xlsx, .xls, .csv) *
+                      </label>
+                      <button
+                        type="button"
+                        onClick={downloadFullGiftCardSampleExcel}
+                        disabled={isImportingGlobalGc}
+                        className="text-[10px] font-bold text-primary hover:underline"
+                      >
+                        Download Sample .xlsx
+                      </button>
+                    </div>
+
+                    <label className={`w-full py-5 px-4 flex flex-col items-center justify-center gap-1.5 text-xs font-semibold border-2 border-dashed rounded-xl transition-all ${
+                      isImportingGlobalGc
+                        ? 'opacity-50 cursor-not-allowed border-slate-200 bg-slate-50 text-slate-400'
+                        : 'cursor-pointer border-slate-250 hover:border-primary/50 hover:bg-violet-50/20 bg-slate-50/60 text-slate-600'
+                    }`}>
+                      {globalGcFileName ? (
+                        <FileText className="w-6 h-6 text-primary" />
+                      ) : (
+                        <Upload className="w-6 h-6 text-slate-400" />
+                      )}
+                      <span className="font-bold text-slate-700 text-center break-all">
+                        {globalGcFileName || 'Click to choose Excel or CSV file'}
+                      </span>
+                      <span className="text-[10px] text-slate-400 font-medium text-center">
+                        Required columns: "Store ID", "SKU", and "Category ID". Duplicate SKUs are skipped automatically.
+                      </span>
+                      <input
+                        type="file"
+                        hidden
+                        disabled={isImportingGlobalGc}
+                        accept=".xlsx,.xls,.csv"
+                        onChange={handleGlobalGcExcelChange}
+                      />
+                    </label>
+
+                    {globalGcRows.length > 0 && (
+                      <div className="flex items-center justify-between px-3 py-2 rounded-lg bg-slate-50 border border-slate-200/80 text-[11px]">
+                        <span className="font-bold text-slate-700">
+                          {globalGcRows.length} {globalGcRows.length === 1 ? 'gift card' : 'gift cards'} found
+                        </span>
+                        {!isImportingGlobalGc && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setGlobalGcRows([]);
+                              setGlobalGcFileName('');
+                              setGlobalGcResults([]);
+                              setGlobalGcSummary(null);
+                            }}
+                            className="text-red-500 font-bold hover:underline"
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {globalGcSummary && (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-3 gap-2.5">
+                      <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200/70 text-center">
+                        <span className="text-[10px] font-bold text-emerald-700 uppercase block">
+                          Added
+                        </span>
+                        <span className="text-lg font-extrabold text-emerald-600">
+                          {globalGcSummary.success}
+                        </span>
+                      </div>
+                      <div className="p-3 rounded-xl bg-amber-50 border border-amber-200/70 text-center">
+                        <span className="text-[10px] font-bold text-amber-700 uppercase block">
+                          Already Exists
+                        </span>
+                        <span className="text-lg font-extrabold text-amber-600">
+                          {globalGcSummary.skipped}
+                        </span>
+                      </div>
+                      <div className="p-3 rounded-xl bg-red-50 border border-red-200/70 text-center">
+                        <span className="text-[10px] font-bold text-red-700 uppercase block">
+                          Invalid / Failed
+                        </span>
+                        <span className="text-lg font-extrabold text-red-600">
+                          {globalGcSummary.failed}
+                        </span>
+                      </div>
+                    </div>
+
+                    {globalGcSummary.failed > 0 && (
+                      <div className="p-3 rounded-xl bg-red-50/70 border border-red-200 space-y-1.5">
+                        <span className="text-[11px] font-extrabold text-red-700 block">
+                          Invalid / Failed SKUs ({globalGcSummary.failed}):
+                        </span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {globalGcResults
+                            .filter((r) => r.status === 'error')
+                            .map((r) => (
+                              <span
+                                key={`global-gc-invalid-${r.sku}`}
+                                title={r.message}
+                                className="px-2 py-0.5 rounded-md bg-white border border-red-200 font-mono text-[11px] font-bold text-red-600"
+                              >
+                                {r.sku}
+                              </span>
+                            ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {globalGcResults.length > 0 && (
+                  <div className="space-y-2 pt-1">
+                    <div className="flex items-center justify-between text-[11px] font-bold text-slate-600">
+                      <span>
+                        {globalGcSummary
+                          ? `Completed: ${globalGcSummary.success} added, ${globalGcSummary.skipped} skipped, ${globalGcSummary.failed} failed`
+                          : `Adding ${globalGcResults.filter((r) => r.status !== 'pending' && r.status !== 'adding').length} of ${globalGcResults.length}...`}
+                      </span>
+                    </div>
+                    <div className="max-h-48 overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100 bg-slate-50/50">
+                      {globalGcResults.map((item) => (
+                        <div
+                          key={item.sku}
+                          className="px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            {item.status === 'adding' && (
+                              <svg className="animate-spin h-3.5 w-3.5 text-primary flex-shrink-0" fill="none" viewBox="0 0 24 24">
+                                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+                              </svg>
+                            )}
+                            {item.status === 'success' && (
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 flex-shrink-0" />
+                            )}
+                            {item.status === 'skipped' && (
+                              <AlertTriangle className="w-3.5 h-3.5 text-amber-500 flex-shrink-0" />
+                            )}
+                            {item.status === 'error' && (
+                              <AlertTriangle className="w-3.5 h-3.5 text-red-500 flex-shrink-0" />
+                            )}
+                            {item.status === 'pending' && (
+                              <span className="w-2 h-2 rounded-full bg-slate-300 mx-0.5 flex-shrink-0" />
+                            )}
+                            <span className="font-mono font-bold text-slate-800 flex-shrink-0">
+                              {item.sku}
+                            </span>
+                            <span className="text-[10px] text-slate-400 font-semibold flex-shrink-0">
+                              (S:{item.storeId} · C:{item.categoryId})
+                            </span>
+                          </div>
+                          <span
+                            className={`truncate text-[11px] font-semibold ${
+                              item.status === 'success'
+                                ? 'text-emerald-600'
+                                : item.status === 'skipped'
+                                  ? 'text-amber-600'
+                                  : item.status === 'error'
+                                    ? 'text-red-600'
+                                    : 'text-slate-400'
+                            }`}
+                            title={item.message}
+                          >
+                            {item.message}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="px-6 py-4 bg-slate-50 border-t border-slate-100 flex justify-end gap-2">
+                {globalGcSummary && (
+                  <button
+                    type="button"
+                    onClick={handleDownloadGlobalGcReport}
+                    className="px-4 py-2 text-xs font-bold text-white bg-gradient-to-r from-primary to-secondary hover:from-[#7C3AED] hover:to-[#8B5CF6] rounded-xl transition-all shadow-md flex items-center gap-1.5"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Download Report
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={resetGlobalGcImportDialog}
+                  disabled={isImportingGlobalGc}
+                  className="px-5 py-2 text-xs font-bold text-slate-600 hover:text-slate-900 bg-white border border-slate-200 hover:bg-slate-100 rounded-xl transition-colors disabled:opacity-40"
+                >
+                  {globalGcSummary ? 'Close' : 'Cancel'}
+                </button>
+                {!globalGcSummary && (
+                  <button
+                    type="submit"
+                    disabled={isImportingGlobalGc || globalGcRows.length === 0}
+                    className="px-5 py-2.5 text-xs font-bold text-white bg-gradient-to-r from-primary to-secondary hover:from-[#7C3AED] hover:to-[#8B5CF6] rounded-xl transition-all shadow-md flex items-center justify-center gap-1.5 disabled:opacity-50"
+                  >
+                    {isImportingGlobalGc && (
+                      <svg className="animate-spin h-3.5 w-3.5 text-white" fill="none" viewBox="0 0 24 24">
+                        <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                        <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+                      </svg>
+                    )}
+                    {isImportingGlobalGc
+                      ? 'Adding Gift Cards...'
+                      : globalGcRows.length > 0
+                        ? `Import ${globalGcRows.length} Gift Cards`
+                        : 'Import Gift Cards'}
+                  </button>
+                )}
               </div>
             </form>
           </div>

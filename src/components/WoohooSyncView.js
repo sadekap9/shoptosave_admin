@@ -110,7 +110,7 @@ const WoohooSyncView = ({ systemStatus, onSyncWoohoo, triggerToast }) => {
       }
     } catch (error) {
       console.error('Failed to load synced products:', error);
-      triggerToast('Failed to load synced products catalog', 'error');
+      triggerToast(`Failed to load synced products catalog${error?.message ? `: ${error.message}` : ''}`, 'error');
     } finally {
       setLoadingProducts(false);
     }

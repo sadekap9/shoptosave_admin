@@ -111,8 +111,9 @@ class ApiClient {
       const response = await fetch(url, options);
 
       // Handle token expiration (401 Unauthorized)
-      // Exclude external integration endpoints starting with /woohoo from automatic admin token refresh
-      if (response.status === 401 && localStorage.getItem('s2s_refresh_token') && !endpoint.includes('/woohoo')) {
+      // Exclude external Woohoo catalog endpoints (which pass a Woohoo token) from automatic admin token refresh
+      const isExternalWoohooCatalog = endpoint.includes('/woohoo/catalog/') || endpoint.includes('/woohoo2/catalog/');
+      if (response.status === 401 && localStorage.getItem('s2s_refresh_token') && !isExternalWoohooCatalog) {
         // Queue parallel requests while refreshing
         if (!this.isRefreshing) {
           this.isRefreshing = true;

@@ -96,7 +96,7 @@ const CategoriesView = ({ triggerToast }) => {
       }
     } catch (error) {
       console.error('Fetch categories error:', error);
-      triggerToast('Failed to load categories list', 'error');
+      triggerToast(`Failed to load categories list${error?.message ? `: ${error.message}` : ''}`, 'error');
     }
   };
 
