@@ -1,8 +1,15 @@
 import * as XLSX from 'xlsx';
 
-const SKU_HEADERS = new Set(['voucher sku', 'voucher_sku', 'sku', 'sku code', 'sku_code', 'skus']);
-const CATEGORY_HEADERS = new Set(['category id', 'category_id', 'category', 'cat_id', 'mapped category']);
-const STORE_HEADERS = new Set(['store id', 'store_id', 'store', 'store name', 'store_name']);
+const SKU_HEADERS = new Set(['vouchersku', 'sku', 'skucode', 'skus', 'giftcardsku', 'productsku']);
+const CATEGORY_HEADERS = new Set(['categoryid', 'category', 'catid', 'mappedcategory']);
+const STORE_HEADERS = new Set(['storeid', 'store', 'storename']);
+
+const normalizeHeader = (cell) =>
+  String(cell ?? '')
+    .replace(/^\uFEFF/, '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_-]+/g, '');
 
 /**
  * Resolve a raw category value (numeric ID, "CAT-001", or category name) to a numeric category ID.
@@ -53,33 +60,63 @@ export const extractGiftCardsFromWorkbook = (workbook, categoriesList = [], stor
 
   const sheet = workbook.Sheets[firstSheetName];
   const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
-  if (!rows || rows.length === 0) return [];
+  const nonEmptyRows = rows.filter((row) =>
+    Array.isArray(row) && row.some((cell) => String(cell ?? '').trim() !== '')
+  );
+  if (nonEmptyRows.length === 0) return [];
 
-  const headerRow = rows[0].map((cell) => String(cell || '').trim().toLowerCase());
+  const headerRow = nonEmptyRows[0].map(normalizeHeader);
   const skuColIdx = headerRow.findIndex((h) => SKU_HEADERS.has(h));
   const catColIdx = headerRow.findIndex((h) => CATEGORY_HEADERS.has(h));
   const storeColIdx = headerRow.findIndex((h) => STORE_HEADERS.has(h));
 
   const hasHeader = skuColIdx !== -1 || catColIdx !== -1 || storeColIdx !== -1;
-  const dataRows = hasHeader ? rows.slice(1) : rows;
-  const effectiveSkuIdx = skuColIdx !== -1 ? skuColIdx : 0;
-  const effectiveCatIdx = catColIdx !== -1 ? catColIdx : 1;
+  const dataRows = hasHeader ? nonEmptyRows.slice(1) : nonEmptyRows;
+
+  let effectiveSkuIdx = skuColIdx;
+  let effectiveCatIdx = catColIdx;
+  let effectiveStoreIdx = storeColIdx;
+
+  if (!hasHeader) {
+    const expectStore = (storesList && storesList.length > 0) || nonEmptyRows[0].length >= 3;
+    if (expectStore) {
+      effectiveStoreIdx = 0;
+      const col1 = String(nonEmptyRows[0][1] ?? '').trim();
+      const col2 = String(nonEmptyRows[0][2] ?? '').trim();
+      const col1LooksLikeCat = /^\d+$/.test(col1) || /^cat[-_]?\d+$/i.test(col1);
+      const col2LooksLikeSku = Boolean(col2) && !/^\d+$/.test(col2) && !/^cat[-_]?\d+$/i.test(col2);
+      if (col1LooksLikeCat && col2LooksLikeSku) {
+        effectiveCatIdx = 1;
+        effectiveSkuIdx = 2;
+      } else {
+        effectiveSkuIdx = 1;
+        effectiveCatIdx = 2;
+      }
+    } else {
+      effectiveSkuIdx = 0;
+      effectiveCatIdx = 1;
+      effectiveStoreIdx = -1;
+    }
+  } else {
+    if (effectiveSkuIdx === -1) effectiveSkuIdx = 0;
+    if (effectiveCatIdx === -1) effectiveCatIdx = 1;
+  }
 
   const seen = new Set();
   const parsed = [];
 
   for (const row of dataRows) {
-    const sku = String(row[effectiveSkuIdx] ?? '').trim();
+    const sku = effectiveSkuIdx !== -1 ? String(row[effectiveSkuIdx] ?? '').trim() : '';
     if (!sku) continue;
 
     const key = sku.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
 
-    const rawCategory = String(row[effectiveCatIdx] ?? '').trim();
+    const rawCategory = effectiveCatIdx !== -1 ? String(row[effectiveCatIdx] ?? '').trim() : '';
     const categoryId = resolveCategoryId(rawCategory, categoriesList);
 
-    const rawStore = storeColIdx !== -1 ? String(row[storeColIdx] ?? '').trim() : '';
+    const rawStore = effectiveStoreIdx !== -1 ? String(row[effectiveStoreIdx] ?? '').trim() : '';
     const storeId = rawStore ? resolveStoreId(rawStore, storesList) : null;
 
     parsed.push({
@@ -110,13 +147,13 @@ export const downloadGiftCardSampleExcel = () => {
 };
 
 /**
- * Download a sample Excel template including Store ID, Category ID, and SKU.
+ * Download a sample Excel template including Store ID, SKU, and Category ID.
  */
 export const downloadFullGiftCardSampleExcel = () => {
   const sampleRows = [
-    ['Store ID', 'Category ID', 'SKU'],
-    [1, 1, 'EGCGBAB001'],
-    [2, 2, 'EGCGBASS001']
+    ['Store ID', 'SKU', 'Category ID'],
+    [1, 'EGCGBAB001', 1],
+    [2, 'EGCGBASS001', 2]
   ];
   const worksheet = XLSX.utils.aoa_to_sheet(sampleRows);
   const workbook = XLSX.utils.book_new();
