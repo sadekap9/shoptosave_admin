@@ -307,10 +307,10 @@ const StoresView = ({ triggerToast }) => {
 
   const handleExportStores = () => {
     const rows = [
-      ['Store Name', 'Status'],
+      ['Store ID', 'Store Name', 'Status'],
       ...(stores.length > 0
-        ? stores.map((s) => [s.name || '', s.status || 'Active'])
-        : [['Amazon', 'Active'], ['Flipkart', 'Active']])
+        ? stores.map((s) => [s.rawStore?.id || s.id || '', s.name || '', s.status || 'Active'])
+        : [[1, 'Amazon', 'Active'], [2, 'Flipkart', 'Active']])
     ];
     const worksheet = XLSX.utils.aoa_to_sheet(rows);
     const workbook = XLSX.utils.book_new();

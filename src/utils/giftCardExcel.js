@@ -95,7 +95,7 @@ export const extractGiftCardsFromWorkbook = (workbook, categoriesList = [], stor
 };
 
 /**
- * Download a sample Excel template for bulk gift card import.
+ * Download a sample Excel template for bulk gift card import (Voucher SKU + Category ID).
  */
 export const downloadGiftCardSampleExcel = () => {
   const sampleRows = [
@@ -107,4 +107,19 @@ export const downloadGiftCardSampleExcel = () => {
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, worksheet, 'GiftCards');
   XLSX.writeFile(workbook, 'gift_cards_sample.xlsx');
+};
+
+/**
+ * Download a sample Excel template including Store ID, Category ID, and SKU.
+ */
+export const downloadFullGiftCardSampleExcel = () => {
+  const sampleRows = [
+    ['Store ID', 'Category ID', 'SKU'],
+    [1, 1, 'EGCGBAB001'],
+    [2, 2, 'EGCGBASS001']
+  ];
+  const worksheet = XLSX.utils.aoa_to_sheet(sampleRows);
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, worksheet, 'GiftCards');
+  XLSX.writeFile(workbook, 'gift_cards_full_sample.xlsx');
 };
