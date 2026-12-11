@@ -251,7 +251,7 @@ const StoresView = ({ triggerToast }) => {
   // Voucher form states
   const [vchSku, setVchSku] = useState('');
   const [vchFeatured, setVchFeatured] = useState(0);
-  const [vchCategoryId, setVchCategoryId] = useState('');
+  const [vchCategoryIds, setVchCategoryIds] = useState([]);
   const [syncedProducts, setSyncedProducts] = useState([]);
   const [showSkuDropdown, setShowSkuDropdown] = useState(false);
   const [vchImage, setVchImage] = useState(null);
@@ -523,7 +523,7 @@ const StoresView = ({ triggerToast }) => {
     // Open the Add Voucher form mode immediately
     setVchSku('');
     setVchFeatured(0);
-    setVchCategoryId(categoriesList.length > 0 ? categoriesList[0].id : '');
+    setVchCategoryIds(categoriesList.length > 0 ? [Number(categoriesList[0].id)] : []);
     setVoucherFormMode('add');
     setOpenedVouchersListFirst(false);
 
@@ -679,7 +679,7 @@ const StoresView = ({ triggerToast }) => {
           continue;
         }
 
-        if (!item.categoryId) {
+        if (!item.categoryIds || item.categoryIds.length === 0 || (item.invalidCategoryTokens && item.invalidCategoryTokens.length > 0)) {
           failedCount++;
           setVoucherImportResults((prev) =>
             prev.map((row, idx) =>
@@ -698,7 +698,7 @@ const StoresView = ({ triggerToast }) => {
         );
 
         try {
-          const response = await storeService.addVoucher(storeId, item.sku, item.categoryId, null);
+          const response = await storeService.addVoucher(storeId, item.sku, item.categoryIds, null);
           if (response && response.success) {
             existingSkuSet.add(item.sku.toLowerCase());
             setMappedSkus((prev) => [...prev, item.sku]);
@@ -821,7 +821,7 @@ const StoresView = ({ triggerToast }) => {
       globalGcRows.map((item) => ({
         sku: item.sku,
         storeId: item.storeId || item.rawStore || '-',
-        categoryId: item.categoryId || item.rawCategory || '-',
+        categoryId: item.categoryIds?.length ? item.categoryIds.join(',') : (item.rawCategory || '-'),
         status: 'pending',
         message: 'Waiting...'
       }))
@@ -859,7 +859,7 @@ const StoresView = ({ triggerToast }) => {
           continue;
         }
 
-        if (!item.categoryId) {
+        if (!item.categoryIds || item.categoryIds.length === 0 || (item.invalidCategoryTokens && item.invalidCategoryTokens.length > 0)) {
           failedCount++;
           setGlobalGcResults((prev) =>
             prev.map((row, idx) =>
@@ -878,7 +878,7 @@ const StoresView = ({ triggerToast }) => {
         );
 
         try {
-          const response = await storeService.addVoucher(item.storeId, item.sku, item.categoryId, null);
+          const response = await storeService.addVoucher(item.storeId, item.sku, item.categoryIds, null);
           if (response && response.success) {
             existingSkuSet.add(item.sku.toLowerCase());
             setMappedSkus((prev) => [...prev, item.sku]);
@@ -998,7 +998,7 @@ const StoresView = ({ triggerToast }) => {
   const handleOpenAddVoucher = () => {
     setVchSku('');
     setVchFeatured(0);
-    setVchCategoryId(categoriesList.length > 0 ? categoriesList[0].id : '');
+    setVchCategoryIds(categoriesList.length > 0 ? [Number(categoriesList[0].id)] : []);
     setVchImage(null);
     setSelectedVoucher(null);
     setVoucherFormMode('add');
@@ -1008,9 +1008,19 @@ const StoresView = ({ triggerToast }) => {
     setSelectedVoucher(v);
     setVchSku(v.sku);
     setVchFeatured(v.featured);
-    setVchCategoryId(v.category_id || '');
+    const existingIds = Array.isArray(v.category_ids) && v.category_ids.length > 0
+      ? v.category_ids.map(Number).filter(Boolean)
+      : (v.category_id ? [Number(v.category_id)] : []);
+    setVchCategoryIds(existingIds);
     setVchImage(null);
     setVoucherFormMode('edit');
+  };
+
+  const toggleVoucherCategory = (catId) => {
+    const numId = Number(catId);
+    setVchCategoryIds((prev) =>
+      prev.includes(numId) ? prev.filter((id) => id !== numId) : [...prev, numId]
+    );
   };
 
   const handleVoucherSubmit = async (e) => {
@@ -1019,11 +1029,15 @@ const StoresView = ({ triggerToast }) => {
       triggerToast('Please enter a SKU', 'warning');
       return;
     }
+    if (vchCategoryIds.length === 0) {
+      triggerToast('Please select at least one category', 'warning');
+      return;
+    }
 
     try {
       if (voucherFormMode === 'add') {
         const storeId = selectedStore.rawStore?.id || selectedStore.id;
-        const response = await storeService.addVoucher(storeId, vchSku, vchCategoryId, vchImage);
+        const response = await storeService.addVoucher(storeId, vchSku, vchCategoryIds, vchImage);
 
         if (response && response.success) {
           triggerToast(`Voucher SKU "${vchSku.trim()}" registered successfully!`, 'success');
@@ -1044,7 +1058,7 @@ const StoresView = ({ triggerToast }) => {
         }
       } else if (voucherFormMode === 'edit') {
         const storeId = selectedStore.rawStore?.id || selectedStore.id;
-        const response = await storeService.updateVoucher(selectedVoucher.id, storeId, vchSku, vchCategoryId, vchImage);
+        const response = await storeService.updateVoucher(selectedVoucher.id, storeId, vchSku, vchCategoryIds, vchImage);
 
         if (response && response.success) {
           triggerToast(`Voucher SKU "${vchSku.trim()}" updated successfully!`, 'success');
@@ -1486,23 +1500,49 @@ const StoresView = ({ triggerToast }) => {
                   )}
                 </div>
 
-                <div className="flex flex-col gap-1.5">
-                  <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                    Mapped Category *
-                  </label>
-                  <select
-                    value={vchCategoryId}
-                    onChange={(e) => setVchCategoryId(e.target.value)}
-                    required
-                    className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 bg-[#F8FAFC] outline-none focus:bg-white focus:border-[#8B5CF6] focus:ring-2 focus:ring-[#8B5CF6]/10 text-slate-700 font-semibold transition-all shadow-sm cursor-pointer"
-                  >
-                    <option value="">-- Choose Category --</option>
-                    {categoriesList.filter((cat) => cat.status === 1).map((cat) => (
-                      <option key={cat.id} value={cat.id}>
-                        {cat.category_name}
-                      </option>
-                    ))}
-                  </select>
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                      Mapped Categories * ({vchCategoryIds.length} selected)
+                    </label>
+                    {vchCategoryIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setVchCategoryIds([])}
+                        className="text-[11px] font-semibold text-slate-400 hover:text-rose-500 transition-colors"
+                      >
+                        Clear all
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 p-3 rounded-xl border border-slate-200 bg-[#F8FAFC] max-h-48 overflow-y-auto">
+                    {categoriesList.filter((cat) => cat.status === 1).map((cat) => {
+                      const isSelected = vchCategoryIds.includes(Number(cat.id));
+                      return (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          onClick={() => toggleVoucherCategory(cat.id)}
+                          className={`flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold border text-left transition-all ${
+                            isSelected
+                              ? 'bg-[#F5F3FF] border-[#8B5CF6] text-[#6D28D9] shadow-sm'
+                              : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300'
+                          }`}
+                        >
+                          <span
+                            className={`w-4 h-4 rounded flex items-center justify-center text-[10px] font-bold shrink-0 border ${
+                              isSelected
+                                ? 'bg-[#6D28D9] border-[#6D28D9] text-white'
+                                : 'bg-white border-slate-300 text-transparent'
+                            }`}
+                          >
+                            ✓
+                          </span>
+                          <span className="truncate">{cat.category_name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 {/* Gift Card Image Upload */}

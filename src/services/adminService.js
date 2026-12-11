@@ -190,11 +190,17 @@ export const storeService = {
   /**
    * Add a voucher/gift card mapping to a store
    */
-  async addVoucher(storeId, sku, categoryId, giftcardImage) {
+  async addVoucher(storeId, sku, categoryIdsOrId, giftcardImage) {
     const formData = new FormData();
+    const ids = (Array.isArray(categoryIdsOrId) ? categoryIdsOrId : String(categoryIdsOrId ?? '').split(','))
+      .map((id) => Number(String(id ?? '').trim()))
+      .filter((id) => Number.isInteger(id) && id > 0);
     formData.append('store_id', Number(storeId));
     formData.append('sku', sku.trim());
-    formData.append('category_id', Number(categoryId));
+    if (ids.length > 0) {
+      formData.append('category_id', ids[0]);
+      formData.append('category_ids', ids.join(','));
+    }
     if (giftcardImage) {
       formData.append('giftcard_image', giftcardImage);
     }
@@ -204,11 +210,17 @@ export const storeService = {
   /**
    * Update voucher/gift card mapping
    */
-  async updateVoucher(id, storeId, sku, categoryId, giftcardImage) {
+  async updateVoucher(id, storeId, sku, categoryIdsOrId, giftcardImage) {
     const formData = new FormData();
+    const ids = (Array.isArray(categoryIdsOrId) ? categoryIdsOrId : String(categoryIdsOrId ?? '').split(','))
+      .map((cid) => Number(String(cid ?? '').trim()))
+      .filter((cid) => Number.isInteger(cid) && cid > 0);
     formData.append('store_id', Number(storeId));
     formData.append('sku', sku.trim());
-    formData.append('category_id', Number(categoryId));
+    if (ids.length > 0) {
+      formData.append('category_id', ids[0]);
+      formData.append('category_ids', ids.join(','));
+    }
     if (giftcardImage) {
       formData.append('giftcard_image', giftcardImage);
     }

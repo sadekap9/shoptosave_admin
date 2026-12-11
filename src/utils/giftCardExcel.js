@@ -34,6 +34,37 @@ export const resolveCategoryId = (rawVal, categoriesList = []) => {
 };
 
 /**
+ * Resolve a raw category string containing one or more comma/semicolon-separated
+ * category values (e.g. "3,22,11,2,5,6" or "Food, Apparel") into numeric IDs.
+ */
+export const resolveCategoryIds = (rawVal, categoriesList = []) => {
+  const rawStr = String(rawVal ?? '').trim();
+  if (!rawStr) return { categoryIds: [], invalidTokens: [] };
+
+  const tokens = rawStr
+    .split(/[,;|]+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+
+  const seen = new Set();
+  const categoryIds = [];
+  const invalidTokens = [];
+
+  for (const token of tokens) {
+    const resolved = resolveCategoryId(token, categoriesList);
+    if (resolved) {
+      if (!seen.has(resolved)) {
+        seen.add(resolved);
+        categoryIds.push(resolved);
+      }
+    } else {
+      invalidTokens.push(token);
+    }
+  }
+
+  return { categoryIds, invalidTokens };
+};
+/**
  * Resolve a raw store value (numeric ID or store name) to a numeric store ID.
  */
 export const resolveStoreId = (rawVal, storesList = []) => {
@@ -114,7 +145,8 @@ export const extractGiftCardsFromWorkbook = (workbook, categoriesList = [], stor
     seen.add(key);
 
     const rawCategory = effectiveCatIdx !== -1 ? String(row[effectiveCatIdx] ?? '').trim() : '';
-    const categoryId = resolveCategoryId(rawCategory, categoriesList);
+    const { categoryIds, invalidTokens } = resolveCategoryIds(rawCategory, categoriesList);
+    const categoryId = categoryIds.length > 0 ? categoryIds[0] : null;
 
     const rawStore = effectiveStoreIdx !== -1 ? String(row[effectiveStoreIdx] ?? '').trim() : '';
     const storeId = rawStore ? resolveStoreId(rawStore, storesList) : null;
@@ -123,6 +155,8 @@ export const extractGiftCardsFromWorkbook = (workbook, categoriesList = [], stor
       sku,
       rawCategory,
       categoryId,
+      categoryIds,
+      invalidCategoryTokens: invalidTokens,
       rawStore,
       storeId
     });
