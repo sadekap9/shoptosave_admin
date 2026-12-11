@@ -153,6 +153,8 @@ const StoresView = ({ triggerToast }) => {
           featured: item.featured === true || Number(item.featured) === 1 ? 1 : 0,
           giftcard_image: item.giftcard_image || '',
           category_id: item.category_id || '',
+          category_ids: Array.isArray(item.category_ids) ? item.category_ids : (item.category_id ? [item.category_id] : []),
+          category_name: item.category_name || '',
           validity: item.validity || '',
           product_type: item.product_type || '',
           min_denomination: item.min_denomination,
@@ -575,12 +577,21 @@ const StoresView = ({ triggerToast }) => {
     const rows = [
       ['Voucher SKU', 'Category ID', 'Category Name', 'Gift Card Name'],
       ...(storeVouchers.length > 0
-        ? storeVouchers.map((v) => [
-            v.sku || '',
-            v.category_id || '',
-            categoriesList.find((c) => String(c.id) === String(v.category_id))?.category_name || '',
-            v.gift_card_name || ''
-          ])
+        ? storeVouchers.map((v) => {
+            const catIds = Array.isArray(v.category_ids) && v.category_ids.length > 0
+              ? v.category_ids
+              : (v.category_id ? [v.category_id] : []);
+            const catNames = v.category_name || catIds
+              .map((cid) => categoriesList.find((c) => String(c.id) === String(cid))?.category_name)
+              .filter(Boolean)
+              .join(', ');
+            return [
+              v.sku || '',
+              catIds.join(','),
+              catNames,
+              v.gift_card_name || ''
+            ];
+          })
         : [['EGCGBAB001', categoriesList[0]?.id || 1, categoriesList[0]?.category_name || 'Food', 'Sample Gift Card']])
     ];
     const worksheet = XLSX.utils.aoa_to_sheet(rows);
@@ -1313,7 +1324,14 @@ const StoresView = ({ triggerToast }) => {
                               </td>
                               <td className="px-6 py-4 whitespace-nowrap">
                                 <span className="text-xs font-bold text-slate-600">
-                                  {categoriesList.find((c) => String(c.id) === String(v.category_id))?.category_name || 'N/A'}
+                                  {v.category_name ||
+                                    (Array.isArray(v.category_ids) && v.category_ids.length > 0
+                                      ? v.category_ids
+                                          .map((cid) => categoriesList.find((c) => String(c.id) === String(cid))?.category_name)
+                                          .filter(Boolean)
+                                          .join(', ')
+                                      : categoriesList.find((c) => String(c.id) === String(v.category_id))?.category_name) ||
+                                    'N/A'}
                                 </span>
                               </td>
                               <td className="px-6 py-4 whitespace-nowrap">
@@ -1383,7 +1401,17 @@ const StoresView = ({ triggerToast }) => {
                               </h5>
                               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-1 text-[9px] text-slate-400 font-semibold">
                                 <span>SKU: {v.sku}</span>
-                                {(() => { const catName = categoriesList.find((c) => String(c.id) === String(v.category_id))?.category_name; return catName ? (<><span className="w-0.5 h-0.5 rounded-full bg-slate-300 flex-shrink-0" /><span>Category: {catName}</span></>) : null; })()}
+                                {(() => {
+                                  const catName =
+                                    v.category_name ||
+                                    (Array.isArray(v.category_ids) && v.category_ids.length > 0
+                                      ? v.category_ids
+                                          .map((cid) => categoriesList.find((c) => String(c.id) === String(cid))?.category_name)
+                                          .filter(Boolean)
+                                          .join(', ')
+                                      : categoriesList.find((c) => String(c.id) === String(v.category_id))?.category_name);
+                                  return catName ? (<><span className="w-0.5 h-0.5 rounded-full bg-slate-300 flex-shrink-0" /><span>Category: {catName}</span></>) : null;
+                                })()}
                                 {v.product_type && (
                                   <>
                                     <span className="w-0.5 h-0.5 rounded-full bg-slate-300 flex-shrink-0" />
