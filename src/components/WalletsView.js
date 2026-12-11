@@ -47,11 +47,14 @@ const WalletsView = ({ triggerToast }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [ledgers] = useState(initialLedgers);
 
-  const filteredLedgers = ledgers.filter((l) =>
-    l.user.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    l.id.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    l.type.toLowerCase().includes(searchTerm.toLowerCase())
-  );
+  const filteredLedgers = ledgers.filter((l) => {
+    const query = String(searchTerm ?? '').toLowerCase();
+    return (
+      String(l.user ?? '').toLowerCase().includes(query) ||
+      String(l.id ?? '').toLowerCase().includes(query) ||
+      String(l.type ?? '').toLowerCase().includes(query)
+    );
+  });
 
   return (
     <div className="w-full max-w-full box-border animate-fadeIn">

@@ -274,11 +274,12 @@ const UsersView = ({ triggerToast }) => {
   const totalWalletSum = usersList.reduce((s, u) => s + u.balance, 0);
 
   const filteredUsers = usersList.filter((user) => {
+    const query = String(searchTerm ?? '').toLowerCase();
     const matchesSearch =
-      user.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      user.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      user.phone.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      user.id.toLowerCase().includes(searchTerm.toLowerCase());
+      String(user.name ?? '').toLowerCase().includes(query) ||
+      String(user.email ?? '').toLowerCase().includes(query) ||
+      String(user.phone ?? '').toLowerCase().includes(query) ||
+      String(user.id ?? '').toLowerCase().includes(query);
 
     const matchesStatus = filterStatus === 'All' || user.status === filterStatus;
 

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import * as XLSX from 'xlsx';
 import { categoryService } from '../services/adminService';
 import PaginationControls from './PaginationControls';
 import {
@@ -7,7 +8,8 @@ import {
   Edit3,
   Trash2,
   Grid,
-  X
+  X,
+  Download
 } from 'lucide-react';
 
 // Helper to get initials
@@ -208,9 +210,10 @@ const CategoriesView = ({ triggerToast }) => {
   }, [searchTerm, statusFilter]);
 
   const filteredCategories = categories.filter((category) => {
+    const query = String(searchTerm ?? '').toLowerCase();
     const matchesSearch =
-      category.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      category.id.toLowerCase().includes(searchTerm.toLowerCase());
+      String(category.name ?? '').toLowerCase().includes(query) ||
+      String(category.id ?? '').toLowerCase().includes(query);
     const matchesStatus = statusFilter === 'All' || category.status === statusFilter;
 
     return matchesSearch && matchesStatus;
@@ -219,10 +222,37 @@ const CategoriesView = ({ triggerToast }) => {
   const startIndex = (currentPage - 1) * itemsPerPage;
   const paginatedCategories = filteredCategories.slice(startIndex, startIndex + itemsPerPage);
 
+  const handleExportCategories = () => {
+    const rows = [
+      ['Category ID', 'Category Name', 'Status', 'Created At'],
+      ...(categories.length > 0
+        ? categories.map((c) => [c.dbId ?? c.id ?? '', c.name || '', c.status || 'Active', c.created || ''])
+        : [[1, 'Food', 'Active', ''], [2, 'Fashion', 'Active', '']])
+    ];
+    const worksheet = XLSX.utils.aoa_to_sheet(rows);
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'Categories');
+    XLSX.writeFile(workbook, 'categories_list.xlsx');
+    triggerToast(
+      categories.length > 0
+        ? `Exported ${categories.length} categories to categories_list.xlsx`
+        : 'Exported sample category sheet (categories_list.xlsx)',
+      'success'
+    );
+  };
+
   return (
     <div className="w-full max-w-full box-border animate-fadeIn">
       {/* Header with Title & Add Button */}
-      <div className="flex justify-end items-center mb-8">
+      <div className="flex flex-wrap justify-end items-center gap-2.5 mb-8">
+        <button
+          type="button"
+          onClick={handleExportCategories}
+          className="flex items-center gap-2 border border-slate-200 hover:border-[#6D28D9] hover:bg-[#F5F3FF] hover:text-[#6D28D9] text-slate-600 px-4 py-2.5 text-xs font-bold rounded-xl transition-all"
+        >
+          <Download className="w-4 h-4" />
+          Export Categories
+        </button>
 
         <button
           onClick={() => setOpenAddDialog(true)}

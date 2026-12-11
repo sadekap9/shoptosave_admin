@@ -1149,9 +1149,10 @@ const StoresView = ({ triggerToast }) => {
   const newStoresPreviewCount = excelStores.length - alreadyExistsPreviewCount;
 
   const filteredStores = stores.filter((store) => {
+    const query = String(searchTerm ?? '').toLowerCase();
     const matchesSearch =
-      store.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      store.id.toLowerCase().includes(searchTerm.toLowerCase());
+      String(store.name ?? '').toLowerCase().includes(query) ||
+      String(store.id ?? '').toLowerCase().includes(query);
     const matchesStatus = statusFilter === 'All' || store.status === statusFilter;
 
     return matchesSearch && matchesStatus;
@@ -1161,7 +1162,8 @@ const StoresView = ({ triggerToast }) => {
     (p) =>
       (!mappedSkus.includes(p.sku) ||
         (voucherFormMode === 'edit' && selectedVoucher?.sku === p.sku)) &&
-      (p.name.toLowerCase().includes(vchSku.toLowerCase()) || p.sku.toLowerCase().includes(vchSku.toLowerCase()))
+      (String(p.name ?? '').toLowerCase().includes(String(vchSku ?? '').toLowerCase()) ||
+        String(p.sku ?? '').toLowerCase().includes(String(vchSku ?? '').toLowerCase()))
   );
 
   const mappedSkuLookup = new Set(

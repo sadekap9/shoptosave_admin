@@ -290,10 +290,11 @@ const SubAdminsView = ({ triggerToast }) => {
   };
 
   const filteredSubAdmins = subAdmins.filter((sub) => {
+    const query = String(searchTerm ?? '').toLowerCase();
     const matchesSearch =
-      sub.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      sub.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      sub.id.toLowerCase().includes(searchTerm.toLowerCase());
+      String(sub.name ?? '').toLowerCase().includes(query) ||
+      String(sub.email ?? '').toLowerCase().includes(query) ||
+      String(sub.id ?? '').toLowerCase().includes(query);
     const matchesStatus = statusFilter === 'All' || sub.status === statusFilter;
     const matchesMenu = menuFilter === 'All' || (sub.menuAccess && sub.menuAccess.includes(menuFilter));
 
