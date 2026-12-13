@@ -14,7 +14,9 @@ import {
 
 // Helper to get initials
 const getInitials = (name) => {
-  return name.substring(0, 2).toUpperCase();
+  const safeName = String(name || '').trim();
+  if (!safeName) return 'NA';
+  return safeName.substring(0, 2).toUpperCase();
 };
 
 // Helper to get matching avatar gradient
@@ -26,9 +28,10 @@ const getAvatarGradient = (name) => {
     'linear-gradient(135deg, #EC4899 0%, #F472B6 100%)',
     'linear-gradient(135deg, #F59E0B 0%, #FBBF24 100%)',
   ];
+  const safeName = String(name || '');
   let sum = 0;
-  for (let i = 0; i < name.length; i++) {
-    sum += name.charCodeAt(i);
+  for (let i = 0; i < safeName.length; i++) {
+    sum += safeName.charCodeAt(i);
   }
   return colors[sum % colors.length];
 };
@@ -58,9 +61,10 @@ const getStoredMenuAccess = () => {
 };
 
 const saveStoredMenuAccess = (email, menus) => {
+  if (!email) return;
   try {
     const data = getStoredMenuAccess();
-    data[email.toLowerCase()] = menus;
+    data[String(email).toLowerCase()] = menus;
     localStorage.setItem(MENU_ACCESS_STORAGE_KEY, JSON.stringify(data));
   } catch (e) {
     console.error('Failed to save sub-admin menu access:', e);
@@ -68,9 +72,10 @@ const saveStoredMenuAccess = (email, menus) => {
 };
 
 const deleteStoredMenuAccess = (email) => {
+  if (!email) return;
   try {
     const data = getStoredMenuAccess();
-    delete data[email.toLowerCase()];
+    delete data[String(email).toLowerCase()];
     localStorage.setItem(MENU_ACCESS_STORAGE_KEY, JSON.stringify(data));
   } catch (e) {
     console.error('Failed to delete sub-admin menu access:', e);
@@ -106,14 +111,14 @@ const SubAdminsView = ({ triggerToast }) => {
       if (response && response.success && response.result && response.result.data) {
         const storedAccess = getStoredMenuAccess();
         const mappedSubAdmins = response.result.data.map((sub) => {
-          const emailKey = sub.email.toLowerCase();
-          const menuAccess = storedAccess[emailKey] || ['Dashboard'];
+          const emailKey = String(sub.email || '').toLowerCase();
+          const menuAccess = (emailKey && storedAccess[emailKey]) || ['Dashboard'];
           return {
             id: `SADM-${String(sub.id).padStart(3, '0')}`,
             dbId: sub.id,
-            name: sub.name,
-            email: sub.email,
-            phone: sub.phone,
+            name: sub.name || '',
+            email: sub.email || '',
+            phone: sub.phone || '',
             menuAccess: menuAccess,
             status: (sub.is_active !== undefined ? sub.is_active === 1 : sub.status === 1) ? 'Active' : 'Inactive',
             created: formatDateTime(sub.createdAt || sub.created_at),
@@ -208,9 +213,9 @@ const SubAdminsView = ({ triggerToast }) => {
 
   const handleOpenEdit = (sub) => {
     setSelectedSub(sub);
-    setEditName(sub.name);
-    setEditEmail(sub.email);
-    setEditPhone(sub.phone);
+    setEditName(sub.name || '');
+    setEditEmail(sub.email || '');
+    setEditPhone(sub.phone || '');
     setEditPassword(''); // Blank initially, only updated if typed
     setEditMenuAccess(sub.menuAccess || []);
     setEditStatus(sub.status);
@@ -238,7 +243,7 @@ const SubAdminsView = ({ triggerToast }) => {
 
       if (response && response.success) {
         // If email has changed, we should clean up the old email storage
-        if (selectedSub.email.toLowerCase() !== editEmail.trim().toLowerCase()) {
+        if (String(selectedSub.email || '').toLowerCase() !== editEmail.trim().toLowerCase()) {
           deleteStoredMenuAccess(selectedSub.email);
         }
         // Save menu access to localStorage mapped by email
@@ -275,7 +280,7 @@ const SubAdminsView = ({ triggerToast }) => {
           // Delete menu access mapping from localStorage
           deleteStoredMenuAccess(selectedSub.email);
 
-          triggerToast(`Sub-Admin account for "${selectedSub.name}" has been deleted.`, 'error');
+          triggerToast(`Sub-Admin account for "${selectedSub.name || selectedSub.email || selectedSub.id}" has been deleted.`, 'error');
           setOpenDeleteDialog(false);
           // Refresh list
           fetchSubAdmins();
@@ -415,22 +420,22 @@ const SubAdminsView = ({ triggerToast }) => {
                         <div className="flex items-center gap-3">
                           <div
                             className="w-9 h-9 rounded-lg flex items-center justify-center text-white font-extrabold text-xs shadow-sm flex-shrink-0"
-                            style={{ background: getAvatarGradient(sub.name) }}
+                            style={{ background: getAvatarGradient(sub.name || sub.email) }}
                           >
-                            {getInitials(sub.name)}
+                            {getInitials(sub.name || sub.email)}
                           </div>
-                          <span className="text-xs font-bold text-slate-800">{sub.name}</span>
+                          <span className="text-xs font-bold text-slate-800">{sub.name || 'NA'}</span>
                         </div>
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap">
                         <div className="flex flex-col gap-1 text-[11px]">
                           <span className="flex items-center gap-1.5 text-slate-650">
                             <Mail className="w-3 h-3 text-slate-400" />
-                            {sub.email}
+                            {sub.email || 'NA'}
                           </span>
                           <span className="flex items-center gap-1.5 text-slate-650">
                             <Phone className="w-3 h-3 text-slate-400" />
-                            {sub.phone}
+                            {sub.phone || 'NA'}
                           </span>
                         </div>
                       </td>
@@ -816,7 +821,7 @@ const SubAdminsView = ({ triggerToast }) => {
             </div>
             <div className="px-6 pb-4">
               <p className="text-xs text-slate-650 leading-relaxed">
-                Are you sure you want to delete sub-admin <strong>"{selectedSub?.name}"</strong>?
+                Are you sure you want to delete sub-admin <strong>"{selectedSub?.name || selectedSub?.email || selectedSub?.id}"</strong>?
               </p>
             </div>
             <div className="px-6 py-4 bg-slate-50 border-t border-slate-100 flex justify-end gap-2">
