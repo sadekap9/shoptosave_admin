@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import * as XLSX from 'xlsx';
 import { couponService, storeService } from '../services/adminService';
 import {
   Search,
@@ -9,7 +10,12 @@ import {
   Trash2,
   Pencil,
   ArrowLeft,
-  Filter
+  Filter,
+  Upload,
+  Download,
+  FileSpreadsheet,
+  X,
+  AlertCircle
 } from 'lucide-react';
 
 const OFFER_TYPE_LABELS = {
@@ -45,6 +51,49 @@ const formatForDatetimeInput = (isoStr) => {
   } catch {
     return '';
   }
+};
+
+const normalizeCouponHeader = (cell) =>
+  String(cell ?? '')
+    .replace(/^\uFEFF/, '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+
+const parseExcelDateToIso = (rawVal) => {
+  if (rawVal === undefined || rawVal === null || String(rawVal).trim() === '') return null;
+  if (typeof rawVal === 'number' && Number.isFinite(rawVal)) {
+    const parsed = XLSX.SSF.parse_date_code(rawVal);
+    if (parsed) {
+      const dt = new Date(
+        parsed.y,
+        (parsed.m || 1) - 1,
+        parsed.d || 1,
+        parsed.H || 0,
+        parsed.M || 0,
+        parsed.S || 0
+      );
+      if (!isNaN(dt.getTime())) return dt.toISOString();
+    }
+  }
+  const dt = new Date(String(rawVal).trim());
+  if (!isNaN(dt.getTime())) return dt.toISOString();
+  return null;
+};
+
+const parseOfferType = (rawVal) => {
+  const val = String(rawVal ?? '').trim().toLowerCase();
+  if (!val) return 1;
+  if (val === '1' || val.includes('discount') || val.includes('instant')) return 1;
+  if (val === '2' || val.includes('cashback')) return 2;
+  return null;
+};
+
+const parseCouponStatus = (rawVal) => {
+  const val = String(rawVal ?? '').trim().toLowerCase();
+  if (!val || val === '1' || val === 'active' || val === 'true') return 1;
+  if (val === '0' || val === 'inactive' || val === 'false') return 0;
+  return 1;
 };
 
 const INITIAL_FORM = {
@@ -119,6 +168,14 @@ const CouponsView = ({ triggerToast }) => {
   // Delete confirm state
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
+
+  // Bulk Excel import state
+  const [openImportDialog, setOpenImportDialog] = useState(false);
+  const [excelCoupons, setExcelCoupons] = useState([]);
+  const [excelFileName, setExcelFileName] = useState('');
+  const [isImportingCoupons, setIsImportingCoupons] = useState(false);
+  const [importResults, setImportResults] = useState([]);
+  const [importSummary, setImportSummary] = useState(null);
 
   // Pagination state
   const [page, setPage] = useState(0); // 0-based index
@@ -317,6 +374,233 @@ const CouponsView = ({ triggerToast }) => {
     }
   };
 
+  const resetImportDialog = () => {
+    if (isImportingCoupons) return;
+    setExcelCoupons([]);
+    setExcelFileName('');
+    setImportResults([]);
+    setImportSummary(null);
+    setOpenImportDialog(false);
+  };
+
+  const handleDownloadSampleCouponExcel = () => {
+    const sampleRows = [
+      ['Offer Name', 'Offer Type', 'Value (%)', 'Start Date', 'End Date', 'Store ID', 'Gift Card ID', 'Status', 'Description'],
+      ['Summer Sale 5%', 'Instant Discount', 5, '2026-12-15 00:00', '2027-01-31 23:59', '', '', 'Active', '5% instant discount on all gift cards'],
+      ['Store Cashback 3%', 'Cashback', 3, '2026-12-15 00:00', '2027-01-31 23:59', 1, '', 'Active', '3% cashback on Store 1']
+    ];
+    const worksheet = XLSX.utils.aoa_to_sheet(sampleRows);
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'Coupons');
+    XLSX.writeFile(workbook, 'coupons_sample.xlsx');
+  };
+
+  const handleCouponExcelChange = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    try {
+      const buffer = await file.arrayBuffer();
+      const workbook = XLSX.read(buffer, { type: 'array' });
+      const firstSheet = workbook.SheetNames[0];
+      if (!firstSheet) {
+        triggerToast('The uploaded file has no sheets.', 'warning');
+        e.target.value = '';
+        return;
+      }
+
+      const sheet = workbook.Sheets[firstSheet];
+      const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
+      const nonEmptyRows = rows.filter(
+        (row) => Array.isArray(row) && row.some((cell) => String(cell ?? '').trim() !== '')
+      );
+
+      if (nonEmptyRows.length === 0) {
+        triggerToast('No rows found in the uploaded file.', 'warning');
+        e.target.value = '';
+        return;
+      }
+
+      const headerRow = nonEmptyRows[0].map(normalizeCouponHeader);
+      const findCol = (candidates) => headerRow.findIndex((h) => candidates.includes(h));
+
+      const nameCol = findCol(['offername', 'name', 'title', 'couponname']);
+      const typeCol = findCol(['offertype', 'type']);
+      const valueCol = findCol(['value', 'valuepct', 'discount', 'percentage', 'percent']);
+      const startCol = findCol(['startdate', 'start', 'validfrom', 'from']);
+      const endCol = findCol(['enddate', 'end', 'validto', 'to', 'expiry']);
+      const storeCol = findCol(['storeid', 'store']);
+      const gcCol = findCol(['giftcardid', 'giftcard', 'voucherid']);
+      const statusCol = findCol(['status']);
+      const descCol = findCol(['description', 'desc']);
+
+      const hasHeader = nameCol !== -1 || typeCol !== -1 || valueCol !== -1;
+      const dataRows = hasHeader ? nonEmptyRows.slice(1) : nonEmptyRows;
+
+      const idx = {
+        name: nameCol !== -1 ? nameCol : 0,
+        type: typeCol !== -1 ? typeCol : 1,
+        value: valueCol !== -1 ? valueCol : 2,
+        start: startCol !== -1 ? startCol : 3,
+        end: endCol !== -1 ? endCol : 4,
+        store: storeCol !== -1 ? storeCol : 5,
+        gc: gcCol !== -1 ? gcCol : 6,
+        status: statusCol !== -1 ? statusCol : 7,
+        desc: descCol !== -1 ? descCol : 8,
+      };
+
+      const parsed = dataRows.map((row) => {
+        const offer_name = String(row[idx.name] ?? '').trim();
+        const offer_type = parseOfferType(row[idx.type]);
+        const value = Number(String(row[idx.value] ?? '').trim());
+        const start_date = parseExcelDateToIso(row[idx.start]);
+        const end_date = parseExcelDateToIso(row[idx.end]);
+        const rawStore = idx.store !== -1 ? String(row[idx.store] ?? '').trim() : '';
+        const rawGc = idx.gc !== -1 ? String(row[idx.gc] ?? '').trim() : '';
+        const status = parseCouponStatus(idx.status !== -1 ? row[idx.status] : 'Active');
+        const description = idx.desc !== -1 ? String(row[idx.desc] ?? '').trim() : '';
+
+        return {
+          offer_name,
+          offer_type,
+          value,
+          start_date,
+          end_date,
+          store_id: rawStore && /^\d+$/.test(rawStore) ? Number(rawStore) : '',
+          gift_card_id: rawGc && /^\d+$/.test(rawGc) ? Number(rawGc) : '',
+          rawStore,
+          rawGc,
+          status,
+          description,
+        };
+      }).filter((item) => item.offer_name || item.value || item.start_date || item.end_date);
+
+      if (parsed.length === 0) {
+        triggerToast('No coupon rows found. Download the sample Excel to check the column format.', 'warning');
+        setExcelCoupons([]);
+        setExcelFileName('');
+        e.target.value = '';
+        return;
+      }
+
+      setExcelCoupons(parsed);
+      setExcelFileName(file.name);
+      setImportResults([]);
+      setImportSummary(null);
+    } catch (err) {
+      console.error('Failed to read coupon Excel file:', err);
+      triggerToast('Could not read file. Please upload a valid .xlsx, .xls, or .csv file.', 'error');
+      setExcelCoupons([]);
+      setExcelFileName('');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleExcelImportSubmit = async (e) => {
+    e.preventDefault();
+    if (excelCoupons.length === 0) {
+      triggerToast('Please upload an Excel or CSV file first', 'warning');
+      return;
+    }
+
+    setImportResults(
+      excelCoupons.map((item) => ({
+        offer_name: item.offer_name || '(Unnamed)',
+        value: Number.isFinite(item.value) ? `${item.value}%` : '-',
+        status: 'pending',
+        message: 'Waiting...'
+      }))
+    );
+    setImportSummary(null);
+    setIsImportingCoupons(true);
+
+    let successCount = 0;
+    let failedCount = 0;
+
+    try {
+      for (let i = 0; i < excelCoupons.length; i++) {
+        const item = excelCoupons[i];
+
+        let validationError = null;
+        if (!item.offer_name) validationError = 'Offer name is required';
+        else if (!item.offer_type) validationError = 'Invalid Offer Type (use Instant Discount/1 or Cashback/2)';
+        else if (!Number.isFinite(item.value) || item.value <= 0 || item.value > 100) validationError = 'Value must be between 0 and 100';
+        else if (!item.start_date) validationError = 'Invalid or missing Start Date';
+        else if (!item.end_date) validationError = 'Invalid or missing End Date';
+        else if (new Date(item.start_date) >= new Date(item.end_date)) validationError = 'End Date must be after Start Date';
+        else if (item.rawStore && !item.store_id) validationError = `Invalid Store ID (${item.rawStore})`;
+        else if (item.rawGc && !item.gift_card_id) validationError = `Invalid Gift Card ID (${item.rawGc})`;
+
+        if (validationError) {
+          failedCount++;
+          setImportResults((prev) =>
+            prev.map((row, idx) =>
+              idx === i ? { ...row, status: 'error', message: validationError } : row
+            )
+          );
+          continue;
+        }
+
+        setImportResults((prev) =>
+          prev.map((row, idx) =>
+            idx === i ? { ...row, status: 'adding', message: 'Creating...' } : row
+          )
+        );
+
+        try {
+          const response = await couponService.addCoupon(item);
+          if (response && response.success) {
+            successCount++;
+            setImportResults((prev) =>
+              prev.map((row, idx) =>
+                idx === i ? { ...row, status: 'success', message: 'Created' } : row
+              )
+            );
+          } else {
+            failedCount++;
+            const msg = response?.errors?.[0]?.message || response?.message || 'Failed to create coupon';
+            setImportResults((prev) =>
+              prev.map((row, idx) =>
+                idx === i ? { ...row, status: 'error', message: msg } : row
+              )
+            );
+          }
+        } catch (err) {
+          failedCount++;
+          const msg = err.data?.errors?.[0]?.message || err.data?.message || err.message || 'Failed to create coupon';
+          setImportResults((prev) =>
+            prev.map((row, idx) =>
+              idx === i ? { ...row, status: 'error', message: msg } : row
+            )
+          );
+        }
+      }
+
+      setImportSummary({ successCount, failedCount, total: excelCoupons.length });
+      if (successCount > 0) {
+        await fetchCoupons(0, rowsPerPage);
+        triggerToast(`Created ${successCount} coupon${successCount > 1 ? 's' : ''} from Excel`, 'success');
+      } else {
+        triggerToast('No coupons were created. Check the report for details.', 'warning');
+      }
+    } finally {
+      setIsImportingCoupons(false);
+    }
+  };
+
+  const handleDownloadImportReport = () => {
+    const rows = [
+      ['Offer Name', 'Value', 'Status', 'Message'],
+      ...importResults.map((r) => [r.offer_name, r.value, r.status.toUpperCase(), r.message])
+    ];
+    const worksheet = XLSX.utils.aoa_to_sheet(rows);
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'CouponImportReport');
+    XLSX.writeFile(workbook, 'coupon_import_report.xlsx');
+    triggerToast('Coupon import report downloaded (coupon_import_report.xlsx)', 'success');
+  };
+
   const handleDeleteConfirm = async () => {
     if (!deleteTarget) return;
     setDeleting(true);
@@ -364,13 +648,29 @@ const CouponsView = ({ triggerToast }) => {
           {/* Header Row */}
           <div className="flex justify-between items-start mb-8 flex-wrap gap-4">
             <div />
-            <button
-              onClick={() => setViewMode('create')}
-              className="flex items-center gap-2 text-white bg-gradient-to-r from-[#6D28D9] to-[#8B5CF6] hover:from-[#7C3AED] hover:to-[#9333EA] px-5 py-2.5 text-[11px] font-bold rounded-xl transition-all duration-200 shadow-[0_4px_14px_rgba(109,40,217,0.25)] hover:shadow-[0_8px_25px_rgba(109,40,217,0.35)] hover:-translate-y-0.5 active:translate-y-0"
-            >
-              <Plus className="w-4 h-4" />
-              Add New Coupon
-            </button>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setExcelCoupons([]);
+                  setExcelFileName('');
+                  setImportResults([]);
+                  setImportSummary(null);
+                  setOpenImportDialog(true);
+                }}
+                className="flex items-center gap-2 border border-purple-200 bg-purple-50 hover:bg-purple-100 text-[#6D28D9] px-4 py-2.5 text-[11px] font-bold rounded-xl transition-all"
+              >
+                <Upload className="w-4 h-4" />
+                Import Excel
+              </button>
+              <button
+                onClick={() => setViewMode('create')}
+                className="flex items-center gap-2 text-white bg-gradient-to-r from-[#6D28D9] to-[#8B5CF6] hover:from-[#7C3AED] hover:to-[#9333EA] px-5 py-2.5 text-[11px] font-bold rounded-xl transition-all duration-200 shadow-[0_4px_14px_rgba(109,40,217,0.25)] hover:shadow-[0_8px_25px_rgba(109,40,217,0.35)] hover:-translate-y-0.5 active:translate-y-0"
+              >
+                <Plus className="w-4 h-4" />
+                Add New Coupon
+              </button>
+            </div>
           </div>
 
           {/* Stats row */}
@@ -851,6 +1151,173 @@ const CouponsView = ({ triggerToast }) => {
                     ? 'Update Coupon'
                     : 'Create Coupon'}
                 </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* BULK EXCEL IMPORT DIALOG */}
+      {openImportDialog && (
+        <div className="fixed inset-0 z-[1500] flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[3px]">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-2xl overflow-hidden animate-fadeIn">
+            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-xl bg-purple-50 border border-purple-100 flex items-center justify-center text-[#6D28D9]">
+                  <FileSpreadsheet className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-extrabold text-slate-900 tracking-tight">Bulk Import Coupons from Excel</h3>
+                  <p className="text-[11px] text-slate-500">Upload .xlsx, .xls, or .csv with Offer Name, Offer Type, Value (%), Start Date, End Date, etc.</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={resetImportDialog}
+                disabled={isImportingCoupons}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleExcelImportSubmit} className="p-6 space-y-5 max-h-[80vh] overflow-y-auto">
+              {!importSummary && (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 border border-slate-200/80 rounded-xl p-3.5">
+                    <div className="text-xs text-slate-600">
+                      <span className="font-bold text-slate-800">Need the template?</span> Download sample columns and fill your coupons.
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleDownloadSampleCouponExcel}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-[#6D28D9] text-xs font-bold text-[#6D28D9] transition-all"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Download Sample
+                    </button>
+                  </div>
+
+                  <label className="flex flex-col items-center justify-center gap-2 border-2 border-dashed border-slate-200 hover:border-[#8B5CF6] rounded-2xl p-6 bg-slate-50/60 cursor-pointer transition-all">
+                    <Upload className="w-7 h-7 text-[#6D28D9]" />
+                    <span className="text-xs font-bold text-slate-700">
+                      {excelFileName ? `Selected: ${excelFileName}` : 'Click to upload Excel / CSV file'}
+                    </span>
+                    <span className="text-[11px] text-slate-400">Supports .xlsx, .xls, .csv</span>
+                    <input
+                      type="file"
+                      accept=".xlsx,.xls,.csv"
+                      onChange={handleCouponExcelChange}
+                      disabled={isImportingCoupons}
+                      className="hidden"
+                    />
+                  </label>
+
+                  {excelCoupons.length > 0 && (
+                    <div className="bg-purple-50/50 border border-purple-100 rounded-xl p-3.5">
+                      <p className="text-xs font-bold text-[#6D28D9] mb-2">
+                        Ready to import {excelCoupons.length} coupon{excelCoupons.length > 1 ? 's' : ''}
+                      </p>
+                      <div className="max-h-40 overflow-y-auto space-y-1 text-[11px] text-slate-600">
+                        {excelCoupons.slice(0, 10).map((c, idx) => (
+                          <div key={idx} className="flex items-center justify-between bg-white px-3 py-1.5 rounded-lg border border-slate-100">
+                            <span className="font-semibold text-slate-800 truncate">{c.offer_name || '(Unnamed)'}</span>
+                            <span className="text-slate-500 shrink-0 ml-2">
+                              {c.offer_type === 2 ? 'Cashback' : 'Discount'} · {Number.isFinite(c.value) ? `${c.value}%` : '-'}
+                            </span>
+                          </div>
+                        ))}
+                        {excelCoupons.length > 10 && (
+                          <p className="text-[11px] text-slate-400 pt-1">+{excelCoupons.length - 10} more rows...</p>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {importSummary && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-center">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 block">Created</span>
+                    <span className="text-2xl font-black text-emerald-600">{importSummary.successCount}</span>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-center">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-rose-700 block">Failed</span>
+                    <span className="text-2xl font-black text-rose-600">{importSummary.failedCount}</span>
+                  </div>
+                </div>
+              )}
+
+              {importResults.length > 0 && (
+                <div className="max-h-56 overflow-y-auto space-y-1.5 border border-slate-100 rounded-xl p-2 bg-slate-50/50">
+                  {importResults.map((res, idx) => (
+                    <div key={idx} className="flex items-center justify-between px-3 py-2 rounded-lg bg-white border border-slate-100 text-xs">
+                      <div className="flex items-center gap-2 min-w-0">
+                        {res.status === 'success' ? (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+                        ) : res.status === 'error' ? (
+                          <AlertCircle className="w-4 h-4 text-rose-500 shrink-0" />
+                        ) : (
+                          <div className="w-3.5 h-3.5 rounded-full border-2 border-purple-200 border-t-[#6D28D9] animate-spin shrink-0" />
+                        )}
+                        <span className="font-bold text-slate-800 truncate">{res.offer_name}</span>
+                        <span className="text-slate-400 text-[11px] shrink-0">({res.value})</span>
+                      </div>
+                      <span
+                        className={`text-[11px] font-bold shrink-0 ml-2 ${
+                          res.status === 'success'
+                            ? 'text-emerald-600'
+                            : res.status === 'error'
+                            ? 'text-rose-600'
+                            : 'text-slate-500'
+                        }`}
+                      >
+                        {res.message}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                {importSummary ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleDownloadImportReport}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-gradient-to-r from-[#6D28D9] to-[#8B5CF6] rounded-xl shadow-md"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Download Report
+                    </button>
+                    <button
+                      type="button"
+                      onClick={resetImportDialog}
+                      className="px-4 py-2 text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl"
+                    >
+                      Close
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={resetImportDialog}
+                      disabled={isImportingCoupons}
+                      className="px-4 py-2 text-xs font-bold text-slate-500 hover:bg-slate-100 rounded-xl disabled:opacity-50"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={isImportingCoupons || excelCoupons.length === 0}
+                      className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-bold text-white bg-gradient-to-r from-[#6D28D9] to-[#8B5CF6] rounded-xl shadow-md disabled:opacity-50"
+                    >
+                      {isImportingCoupons ? 'Importing...' : `Import ${excelCoupons.length || ''} Coupons`}
+                    </button>
+                  </>
+                )}
               </div>
             </form>
           </div>
