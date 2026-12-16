@@ -575,7 +575,7 @@ const StoresView = ({ triggerToast }) => {
   const handleExportStoreVouchers = () => {
     const storeVouchers = selectedStore?.vouchers || [];
     const rows = [
-      ['Voucher SKU', 'Category ID', 'Category Name', 'Gift Card Name'],
+      ['Gift Card ID', 'Voucher SKU', 'Category ID', 'Category Name', 'Gift Card Name'],
       ...(storeVouchers.length > 0
         ? storeVouchers.map((v) => {
             const catIds = Array.isArray(v.category_ids) && v.category_ids.length > 0
@@ -586,13 +586,14 @@ const StoresView = ({ triggerToast }) => {
               .filter(Boolean)
               .join(', ');
             return [
+              v.id || '',
               v.sku || '',
               catIds.join(','),
               catNames,
               v.gift_card_name || ''
             ];
           })
-        : [['EGCGBAB001', categoriesList[0]?.id || 1, categoriesList[0]?.category_name || 'Food', 'Sample Gift Card']])
+        : [[1, 'EGCGBAB001', categoriesList[0]?.id || 1, categoriesList[0]?.category_name || 'Food', 'Sample Gift Card']])
     ];
     const worksheet = XLSX.utils.aoa_to_sheet(rows);
     const workbook = XLSX.utils.book_new();
