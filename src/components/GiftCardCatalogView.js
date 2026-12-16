@@ -79,7 +79,7 @@ const GiftCardCatalogView = ({ triggerToast }) => {
   const [editingCard, setEditingCard] = useState(null);
   const [editGiftCardName, setEditGiftCardName] = useState('');
   const [editStoreId, setEditStoreId] = useState('');
-  const [editCategoryId, setEditCategoryId] = useState('');
+  const [editCategoryIds, setEditCategoryIds] = useState([]);
   const [editSku, setEditSku] = useState('');
   const [editImage, setEditImage] = useState(null);
   const [isSavingEdit, setIsSavingEdit] = useState(false);
@@ -183,17 +183,27 @@ const GiftCardCatalogView = ({ triggerToast }) => {
     setEditingCard(card);
     setEditGiftCardName(card.raw?.gift_card_name || card.brand || '');
     setEditStoreId(card.raw?.store_id ? String(card.raw.store_id) : '');
-    setEditCategoryId(card.raw?.category_id ? String(card.raw.category_id) : '');
+    const existingIds = Array.isArray(card.raw?.category_ids) && card.raw.category_ids.length > 0
+      ? card.raw.category_ids.map(Number).filter(Boolean)
+      : (card.raw?.category_id ? [Number(card.raw.category_id)] : []);
+    setEditCategoryIds(existingIds);
     setEditSku(card.raw?.sku || '');
     setEditImage(null);
     setOpenEditDialog(true);
   };
 
+  const toggleEditCategory = (catId) => {
+    const numId = Number(catId);
+    setEditCategoryIds((prev) =>
+      prev.includes(numId) ? prev.filter((id) => id !== numId) : [...prev, numId]
+    );
+  };
+
   const handleEditSubmit = async (e) => {
     e.preventDefault();
     if (!editingCard) return;
-    if (!editGiftCardName.trim() || !editStoreId || !editCategoryId || !editSku.trim()) {
-      triggerToast('Gift Card Name, Store, Category, and SKU are required', 'warning');
+    if (!editGiftCardName.trim() || !editStoreId || editCategoryIds.length === 0 || !editSku.trim()) {
+      triggerToast('Gift Card Name, Store, at least one Category, and SKU are required', 'warning');
       return;
     }
 
@@ -203,7 +213,7 @@ const GiftCardCatalogView = ({ triggerToast }) => {
         editingCard.id,
         editStoreId,
         editSku.trim(),
-        editCategoryId,
+        editCategoryIds,
         editImage,
         editGiftCardName.trim()
       );
@@ -451,17 +461,20 @@ const GiftCardCatalogView = ({ triggerToast }) => {
 
   const handleExportGiftCards = () => {
     const rows = [
-      ['Voucher SKU', 'Category ID', 'Category Name', 'Store ID', 'Store Name', 'Gift Card Name'],
+      ['Gift Card ID', 'Voucher SKU', 'Category ID', 'Category Name', 'Store ID', 'Store Name', 'Gift Card Name'],
       ...(catalog.length > 0
         ? catalog.map((c) => [
+            c.id || '',
             c.raw?.sku || '',
-            c.raw?.category_id || '',
+            Array.isArray(c.raw?.category_ids) && c.raw.category_ids.length > 0
+              ? c.raw.category_ids.join(',')
+              : (c.raw?.category_id || ''),
             c.category || '',
             c.raw?.store_id || '',
             c.raw?.store_name || '',
             c.brand || ''
           ])
-        : [['EGCGBAB001', 1, 'Food', 1, 'Sample Store', 'Sample Gift Card']])
+        : [[1, 'EGCGBAB001', 1, 'Food', 1, 'Sample Store', 'Sample Gift Card']])
     ];
     const worksheet = XLSX.utils.aoa_to_sheet(rows);
     const workbook = XLSX.utils.book_new();
@@ -807,7 +820,8 @@ const GiftCardCatalogView = ({ triggerToast }) => {
             <table className="min-w-full text-left">
               <thead>
                 <tr className="bg-[#F8FAFC] border-b border-slate-100">
-                  <th className="text-[11px] font-bold text-slate-500 uppercase tracking-wider px-6 py-3 pl-6">Gift Card Brand</th>
+                  <th className="text-[11px] font-bold text-slate-500 uppercase tracking-wider px-4 py-3 pl-6">ID</th>
+                  <th className="text-[11px] font-bold text-slate-500 uppercase tracking-wider px-6 py-3">Gift Card Brand</th>
                   <th className="text-[11px] font-bold text-slate-500 uppercase tracking-wider px-6 py-3">Category</th>
                   <th className="text-[11px] font-bold text-slate-500 uppercase tracking-wider px-6 py-3">SKU</th>
                   <th className="text-[11px] font-bold text-slate-500 uppercase tracking-wider px-6 py-3">Denominations</th>
@@ -829,7 +843,10 @@ const GiftCardCatalogView = ({ triggerToast }) => {
                       key={card.id}
                       className="hover:bg-violet-50/10 transition-colors"
                     >
-                      <td className="px-6 py-4 pl-6 whitespace-nowrap">
+                      <td className="px-4 py-4 pl-6 whitespace-nowrap">
+                        <span className="text-xs font-bold text-slate-500">{card.id}</span>
+                      </td>
+                      <td className="px-6 py-4 whitespace-nowrap">
                         <div className="flex items-center gap-3">
                           {card.raw?.giftcard_image ? (
                             <img
@@ -1097,24 +1114,51 @@ const GiftCardCatalogView = ({ triggerToast }) => {
                   </select>
                 </div>
 
-                <div className="flex flex-col gap-1.5">
-                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
-                    Category *
-                  </label>
-                  <select
-                    required
-                    disabled={isSavingEdit}
-                    value={editCategoryId}
-                    onChange={(e) => setEditCategoryId(e.target.value)}
-                    className="w-full px-3.5 py-2 text-sm rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-primary outline-none text-slate-700 font-semibold"
-                  >
-                    <option value="">-- Select Category --</option>
-                    {categoriesList.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.category_name} (ID: {c.id})
-                      </option>
-                    ))}
-                  </select>
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                      Categories * ({editCategoryIds.length} selected)
+                    </label>
+                    {editCategoryIds.length > 0 && (
+                      <button
+                        type="button"
+                        disabled={isSavingEdit}
+                        onClick={() => setEditCategoryIds([])}
+                        className="text-[11px] font-semibold text-slate-400 hover:text-rose-500 transition-colors"
+                      >
+                        Clear all
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 p-3 rounded-xl border border-slate-200 bg-slate-50 max-h-44 overflow-y-auto">
+                    {categoriesList.map((c) => {
+                      const isSelected = editCategoryIds.includes(Number(c.id));
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          disabled={isSavingEdit}
+                          onClick={() => toggleEditCategory(c.id)}
+                          className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-semibold border text-left transition-all ${
+                            isSelected
+                              ? 'bg-[#F5F3FF] border-[#8B5CF6] text-[#6D28D9] shadow-sm'
+                              : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300'
+                          }`}
+                        >
+                          <span
+                            className={`w-4 h-4 rounded flex items-center justify-center text-[10px] font-bold shrink-0 border ${
+                              isSelected
+                                ? 'bg-[#6D28D9] border-[#6D28D9] text-white'
+                                : 'bg-white border-slate-300 text-transparent'
+                            }`}
+                          >
+                            ✓
+                          </span>
+                          <span className="truncate">{c.category_name} (ID: {c.id})</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 <div className="flex flex-col gap-1.5">
