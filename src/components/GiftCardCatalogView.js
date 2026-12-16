@@ -15,7 +15,9 @@ import {
   Edit3,
   Upload,
   Download,
-  X
+  X,
+  CheckCircle2,
+  AlertCircle
 } from 'lucide-react';
 
 const getBrandGradient = (brandName) => {
@@ -72,14 +74,23 @@ const GiftCardCatalogView = ({ triggerToast }) => {
   const [storesList, setStoresList] = useState([]);
   const [categoriesList, setCategoriesList] = useState([]);
 
-  // Edit Gift Card Dialog state (for adding picture / editing mapping)
+  // Edit Gift Card Dialog state (for adding picture / editing mapping / name)
   const [openEditDialog, setOpenEditDialog] = useState(false);
   const [editingCard, setEditingCard] = useState(null);
+  const [editGiftCardName, setEditGiftCardName] = useState('');
   const [editStoreId, setEditStoreId] = useState('');
   const [editCategoryId, setEditCategoryId] = useState('');
   const [editSku, setEditSku] = useState('');
   const [editImage, setEditImage] = useState(null);
   const [isSavingEdit, setIsSavingEdit] = useState(false);
+
+  // Bulk Update Gift Card Names Dialog state
+  const [openBulkNameDialog, setOpenBulkNameDialog] = useState(false);
+  const [bulkNameRows, setBulkNameRows] = useState([]);
+  const [bulkNameFileName, setBulkNameFileName] = useState('');
+  const [isUpdatingNames, setIsUpdatingNames] = useState(false);
+  const [bulkNameResults, setBulkNameResults] = useState([]);
+  const [bulkNameSummary, setBulkNameSummary] = useState(null);
 
   const fetchData = async () => {
     setIsLoading(true);
@@ -170,6 +181,7 @@ const GiftCardCatalogView = ({ triggerToast }) => {
 
   const handleOpenEdit = (card) => {
     setEditingCard(card);
+    setEditGiftCardName(card.raw?.gift_card_name || card.brand || '');
     setEditStoreId(card.raw?.store_id ? String(card.raw.store_id) : '');
     setEditCategoryId(card.raw?.category_id ? String(card.raw.category_id) : '');
     setEditSku(card.raw?.sku || '');
@@ -180,8 +192,8 @@ const GiftCardCatalogView = ({ triggerToast }) => {
   const handleEditSubmit = async (e) => {
     e.preventDefault();
     if (!editingCard) return;
-    if (!editStoreId || !editCategoryId || !editSku.trim()) {
-      triggerToast('Store, Category, and SKU are required', 'warning');
+    if (!editGiftCardName.trim() || !editStoreId || !editCategoryId || !editSku.trim()) {
+      triggerToast('Gift Card Name, Store, Category, and SKU are required', 'warning');
       return;
     }
 
@@ -192,10 +204,11 @@ const GiftCardCatalogView = ({ triggerToast }) => {
         editStoreId,
         editSku.trim(),
         editCategoryId,
-        editImage
+        editImage,
+        editGiftCardName.trim()
       );
       if (response && response.success) {
-        triggerToast(`Gift card "${editingCard.brand}" updated successfully!`, 'success');
+        triggerToast(`Gift card "${editGiftCardName.trim()}" updated successfully!`, 'success');
         setOpenEditDialog(false);
         setEditingCard(null);
         setEditImage(null);
@@ -209,6 +222,231 @@ const GiftCardCatalogView = ({ triggerToast }) => {
     } finally {
       setIsSavingEdit(false);
     }
+  };
+
+  const resetBulkNameDialog = () => {
+    if (isUpdatingNames) return;
+    setBulkNameRows([]);
+    setBulkNameFileName('');
+    setBulkNameResults([]);
+    setBulkNameSummary(null);
+    setOpenBulkNameDialog(false);
+  };
+
+  const handleDownloadSampleNameExcel = () => {
+    const sampleRows = [
+      ['Voucher SKU', 'Gift Card Name'],
+      ...(catalog.length > 0
+        ? catalog.map((c) => [c.raw?.sku || '', c.brand || ''])
+        : [['EGCGBAB001', 'Absolute Barbecues E-Gift Card'], ['EGCGBASS001', 'Allen Solly E-Gift Card']])
+    ];
+    const worksheet = XLSX.utils.aoa_to_sheet(sampleRows);
+    worksheet['!cols'] = [{ wch: 22 }, { wch: 42 }];
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'GiftCardNames');
+    XLSX.writeFile(workbook, 'gift_card_names.xlsx');
+    triggerToast(
+      catalog.length > 0
+        ? `Downloaded ${catalog.length} gift cards with current names (gift_card_names.xlsx)`
+        : 'Downloaded sample gift card names sheet',
+      'success'
+    );
+  };
+
+  const handleBulkNameExcelChange = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    try {
+      const buffer = await file.arrayBuffer();
+      const workbook = XLSX.read(buffer, { type: 'array' });
+      const firstSheet = workbook.SheetNames[0];
+      if (!firstSheet) {
+        triggerToast('The uploaded file has no sheets.', 'warning');
+        e.target.value = '';
+        return;
+      }
+
+      const sheet = workbook.Sheets[firstSheet];
+      const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
+      const nonEmptyRows = rows.filter(
+        (row) => Array.isArray(row) && row.some((cell) => String(cell ?? '').trim() !== '')
+      );
+      if (nonEmptyRows.length === 0) {
+        triggerToast('No rows found in the uploaded file.', 'warning');
+        e.target.value = '';
+        return;
+      }
+
+      const norm = (val) => String(val ?? '').replace(/^\uFEFF/, '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+      const headerRow = nonEmptyRows[0].map(norm);
+      const skuCol = headerRow.findIndex((h) => ['vouchersku', 'sku', 'skucode'].includes(h));
+      const idCol = headerRow.findIndex((h) => ['giftcardid', 'id', 'cardid'].includes(h));
+      const nameCol = headerRow.findIndex((h) => ['giftcardname', 'name', 'title', 'giftcardbrand'].includes(h));
+
+      const hasHeader = skuCol !== -1 || idCol !== -1 || nameCol !== -1;
+      const dataRows = hasHeader ? nonEmptyRows.slice(1) : nonEmptyRows;
+
+      const effectiveSkuIdx = skuCol !== -1 ? skuCol : (idCol === -1 ? 0 : -1);
+      const effectiveIdIdx = idCol;
+      const effectiveNameIdx = nameCol !== -1 ? nameCol : 1;
+
+      const parsed = dataRows
+        .map((row) => {
+          const sku = effectiveSkuIdx !== -1 ? String(row[effectiveSkuIdx] ?? '').trim() : '';
+          const rawId = effectiveIdIdx !== -1 ? String(row[effectiveIdIdx] ?? '').trim() : '';
+          const giftCardName = effectiveNameIdx !== -1 ? String(row[effectiveNameIdx] ?? '').trim() : '';
+          return { sku, rawId, giftCardName };
+        })
+        .filter((r) => r.sku || r.rawId || r.giftCardName);
+
+      if (parsed.length === 0) {
+        triggerToast('No valid rows found. Include Voucher SKU (or Gift Card ID) and Gift Card Name columns.', 'warning');
+        setBulkNameRows([]);
+        setBulkNameFileName('');
+        e.target.value = '';
+        return;
+      }
+
+      setBulkNameRows(parsed);
+      setBulkNameFileName(file.name);
+      setBulkNameResults([]);
+      setBulkNameSummary(null);
+    } catch (err) {
+      console.error('Failed to read gift card names Excel file:', err);
+      triggerToast('Could not read file. Please upload a valid .xlsx, .xls, or .csv file.', 'error');
+      setBulkNameRows([]);
+      setBulkNameFileName('');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleBulkNameSubmit = async (e) => {
+    e.preventDefault();
+    if (bulkNameRows.length === 0) {
+      triggerToast('Please upload an Excel or CSV file first', 'warning');
+      return;
+    }
+
+    const bySku = new Map();
+    const byId = new Map();
+    catalog.forEach((c) => {
+      if (c.raw?.sku) bySku.set(String(c.raw.sku).trim().toLowerCase(), c);
+      if (c.id !== undefined && c.id !== null) byId.set(String(c.id).trim(), c);
+    });
+
+    setBulkNameResults(
+      bulkNameRows.map((item) => ({
+        identifier: item.sku || item.rawId || '-',
+        giftCardName: item.giftCardName || '-',
+        status: 'pending',
+        message: 'Waiting...'
+      }))
+    );
+    setBulkNameSummary(null);
+    setIsUpdatingNames(true);
+
+    let successCount = 0;
+    let unchangedCount = 0;
+    let failedCount = 0;
+
+    try {
+      for (let i = 0; i < bulkNameRows.length; i++) {
+        const item = bulkNameRows[i];
+        const matched =
+          (item.sku && bySku.get(item.sku.toLowerCase())) ||
+          (item.rawId && byId.get(item.rawId)) ||
+          null;
+
+        if (!matched) {
+          failedCount++;
+          setBulkNameResults((prev) =>
+            prev.map((row, idx) =>
+              idx === i ? { ...row, status: 'error', message: 'Gift card not found for SKU/ID' } : row
+            )
+          );
+          continue;
+        }
+
+        if (!item.giftCardName) {
+          failedCount++;
+          setBulkNameResults((prev) =>
+            prev.map((row, idx) =>
+              idx === i ? { ...row, status: 'error', message: 'Gift Card Name is empty' } : row
+            )
+          );
+          continue;
+        }
+
+        const currentName = String(matched.raw?.gift_card_name || matched.brand || '').trim();
+        if (currentName === item.giftCardName.trim()) {
+          unchangedCount++;
+          setBulkNameResults((prev) =>
+            prev.map((row, idx) =>
+              idx === i ? { ...row, status: 'skipped', message: 'Unchanged' } : row
+            )
+          );
+          continue;
+        }
+
+        setBulkNameResults((prev) =>
+          prev.map((row, idx) =>
+            idx === i ? { ...row, status: 'adding', message: 'Updating...' } : row
+          )
+        );
+
+        try {
+          const response = await storeService.updateGiftCardName(matched.id, item.giftCardName);
+          if (response && response.success) {
+            successCount++;
+            setBulkNameResults((prev) =>
+              prev.map((row, idx) =>
+                idx === i ? { ...row, status: 'success', message: 'Name updated' } : row
+              )
+            );
+          } else {
+            failedCount++;
+            const msg = response?.errors?.[0]?.message || response?.message || 'Failed to update name';
+            setBulkNameResults((prev) =>
+              prev.map((row, idx) =>
+                idx === i ? { ...row, status: 'error', message: msg } : row
+              )
+            );
+          }
+        } catch (err) {
+          failedCount++;
+          const msg = err.data?.errors?.[0]?.message || err.data?.message || err.message || 'Failed to update name';
+          setBulkNameResults((prev) =>
+            prev.map((row, idx) =>
+              idx === i ? { ...row, status: 'error', message: msg } : row
+            )
+          );
+        }
+      }
+
+      setBulkNameSummary({ successCount, unchangedCount, failedCount, total: bulkNameRows.length });
+      if (successCount > 0) {
+        await fetchData();
+        triggerToast(`Updated ${successCount} gift card name${successCount > 1 ? 's' : ''}`, 'success');
+      } else {
+        triggerToast('No gift card names were updated. Check the report.', 'warning');
+      }
+    } finally {
+      setIsUpdatingNames(false);
+    }
+  };
+
+  const handleDownloadBulkNameReport = () => {
+    const rows = [
+      ['SKU / ID', 'Gift Card Name', 'Status', 'Message'],
+      ...bulkNameResults.map((r) => [r.identifier, r.giftCardName, r.status.toUpperCase(), r.message])
+    ];
+    const worksheet = XLSX.utils.aoa_to_sheet(rows);
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'GiftCardNameReport');
+    XLSX.writeFile(workbook, 'gift_card_names_update_report.xlsx');
+    triggerToast('Report downloaded (gift_card_names_update_report.xlsx)', 'success');
   };
 
   const handleExportGiftCards = () => {
@@ -527,6 +765,20 @@ const GiftCardCatalogView = ({ triggerToast }) => {
         <div className="flex flex-wrap items-center gap-2.5 pb-1">
           <button
             type="button"
+            onClick={() => {
+              setBulkNameRows([]);
+              setBulkNameFileName('');
+              setBulkNameResults([]);
+              setBulkNameSummary(null);
+              setOpenBulkNameDialog(true);
+            }}
+            className="flex items-center gap-2 border border-purple-200 bg-purple-50 hover:bg-purple-100 text-[#6D28D9] px-4 py-2 text-xs font-bold rounded-xl transition-all"
+          >
+            <Upload className="w-4 h-4" />
+            Bulk Update Names
+          </button>
+          <button
+            type="button"
             onClick={handleExportGiftCards}
             className="flex items-center gap-2 border border-slate-200 hover:border-[#6D28D9] hover:bg-[#F5F3FF] hover:text-[#6D28D9] text-slate-600 px-4 py-2 text-xs font-bold rounded-xl transition-all"
           >
@@ -812,6 +1064,21 @@ const GiftCardCatalogView = ({ triggerToast }) => {
               <div className="p-6 space-y-4">
                 <div className="flex flex-col gap-1.5">
                   <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                    Gift Card Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    disabled={isSavingEdit}
+                    value={editGiftCardName}
+                    onChange={(e) => setEditGiftCardName(e.target.value)}
+                    placeholder="Enter gift card name"
+                    className="w-full px-3.5 py-2 text-sm rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-primary outline-none text-slate-700 font-semibold"
+                  />
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
                     Store *
                   </label>
                   <select
@@ -916,6 +1183,172 @@ const GiftCardCatalogView = ({ triggerToast }) => {
                 >
                   {isSavingEdit ? 'Saving...' : 'Save Changes'}
                 </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Bulk Update Gift Card Names Dialog */}
+      {openBulkNameDialog && (
+        <div className="fixed inset-0 z-[1500] flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[3px]">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-2xl overflow-hidden animate-fadeIn">
+            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-extrabold text-slate-900">Bulk Update Gift Card Names</h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Upload Excel/CSV with Voucher SKU (or Gift Card ID) and Gift Card Name — only names will be updated.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={resetBulkNameDialog}
+                disabled={isUpdatingNames}
+                className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleBulkNameSubmit} className="p-6 space-y-4 max-h-[80vh] overflow-y-auto">
+              {!bulkNameSummary && (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 border border-slate-200/80 rounded-xl p-3.5">
+                    <div className="text-xs text-slate-600">
+                      <span className="font-bold text-slate-800">Step 1:</span> Download all gift cards with their current names, edit the names you want, then upload below.
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleDownloadSampleNameExcel}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-[#6D28D9] text-xs font-bold text-[#6D28D9] transition-all"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Download All Names Excel
+                    </button>
+                  </div>
+
+                  <label className="flex flex-col items-center justify-center gap-2 border-2 border-dashed border-slate-200 hover:border-[#8B5CF6] rounded-2xl p-6 bg-slate-50/60 cursor-pointer transition-all">
+                    <Upload className="w-7 h-7 text-[#6D28D9]" />
+                    <span className="text-xs font-bold text-slate-700">
+                      {bulkNameFileName ? `Selected: ${bulkNameFileName}` : 'Click to upload Excel / CSV file'}
+                    </span>
+                    <span className="text-[11px] text-slate-400">Columns: Voucher SKU, Gift Card Name</span>
+                    <input
+                      type="file"
+                      accept=".xlsx,.xls,.csv"
+                      onChange={handleBulkNameExcelChange}
+                      disabled={isUpdatingNames}
+                      className="hidden"
+                    />
+                  </label>
+
+                  {bulkNameRows.length > 0 && (
+                    <div className="bg-purple-50/50 border border-purple-100 rounded-xl p-3.5">
+                      <p className="text-xs font-bold text-[#6D28D9] mb-2">
+                        Ready to update {bulkNameRows.length} gift card name{bulkNameRows.length > 1 ? 's' : ''}
+                      </p>
+                      <div className="max-h-40 overflow-y-auto space-y-1 text-[11px] text-slate-600">
+                        {bulkNameRows.slice(0, 10).map((r, idx) => (
+                          <div key={idx} className="flex items-center justify-between bg-white px-3 py-1.5 rounded-lg border border-slate-100">
+                            <span className="font-mono text-slate-500">{r.sku || r.rawId}</span>
+                            <span className="font-semibold text-slate-800 truncate ml-3">{r.giftCardName}</span>
+                          </div>
+                        ))}
+                        {bulkNameRows.length > 10 && (
+                          <p className="text-[11px] text-slate-400 pt-1">+{bulkNameRows.length - 10} more rows...</p>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {bulkNameSummary && (
+                <div className="grid grid-cols-3 gap-3">
+                  <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-center">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 block">Updated</span>
+                    <span className="text-2xl font-black text-emerald-600">{bulkNameSummary.successCount}</span>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-center">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-amber-700 block">Unchanged</span>
+                    <span className="text-2xl font-black text-amber-600">{bulkNameSummary.unchangedCount}</span>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-center">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-rose-700 block">Failed</span>
+                    <span className="text-2xl font-black text-rose-600">{bulkNameSummary.failedCount}</span>
+                  </div>
+                </div>
+              )}
+
+              {bulkNameResults.length > 0 && (
+                <div className="max-h-56 overflow-y-auto space-y-1.5 border border-slate-100 rounded-xl p-2 bg-slate-50/50">
+                  {bulkNameResults.map((res, idx) => (
+                    <div key={idx} className="flex items-center justify-between px-3 py-2 rounded-lg bg-white border border-slate-100 text-xs">
+                      <div className="flex items-center gap-2 min-w-0">
+                        {res.status === 'success' ? (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+                        ) : res.status === 'error' ? (
+                          <AlertCircle className="w-4 h-4 text-rose-500 shrink-0" />
+                        ) : (
+                          <div className="w-3.5 h-3.5 rounded-full border-2 border-purple-200 border-t-[#6D28D9] animate-spin shrink-0" />
+                        )}
+                        <span className="font-mono text-slate-500 shrink-0">{res.identifier}</span>
+                        <span className="font-bold text-slate-800 truncate">{res.giftCardName}</span>
+                      </div>
+                      <span
+                        className={`text-[11px] font-bold shrink-0 ml-2 ${
+                          res.status === 'success'
+                            ? 'text-emerald-600'
+                            : res.status === 'error'
+                            ? 'text-rose-600'
+                            : 'text-slate-500'
+                        }`}
+                      >
+                        {res.message}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                {bulkNameSummary ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleDownloadBulkNameReport}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-gradient-to-r from-[#6D28D9] to-[#8B5CF6] rounded-xl shadow-md"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Download Report
+                    </button>
+                    <button
+                      type="button"
+                      onClick={resetBulkNameDialog}
+                      className="px-4 py-2 text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl"
+                    >
+                      Close
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={resetBulkNameDialog}
+                      disabled={isUpdatingNames}
+                      className="px-4 py-2 text-xs font-bold text-slate-500 hover:bg-slate-100 rounded-xl disabled:opacity-50"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={isUpdatingNames || bulkNameRows.length === 0}
+                      className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-bold text-white bg-gradient-to-r from-[#6D28D9] to-[#8B5CF6] rounded-xl shadow-md disabled:opacity-50"
+                    >
+                      {isUpdatingNames ? 'Updating...' : `Update ${bulkNameRows.length || ''} Names`}
+                    </button>
+                  </>
+                )}
               </div>
             </form>
           </div>

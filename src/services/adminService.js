@@ -210,7 +210,7 @@ export const storeService = {
   /**
    * Update voucher/gift card mapping
    */
-  async updateVoucher(id, storeId, sku, categoryIdsOrId, giftcardImage) {
+  async updateVoucher(id, storeId, sku, categoryIdsOrId, giftcardImage, giftCardName) {
     const formData = new FormData();
     const ids = (Array.isArray(categoryIdsOrId) ? categoryIdsOrId : String(categoryIdsOrId ?? '').split(','))
       .map((cid) => Number(String(cid ?? '').trim()))
@@ -221,10 +221,22 @@ export const storeService = {
       formData.append('category_id', ids[0]);
       formData.append('category_ids', ids.join(','));
     }
+    if (giftCardName !== undefined && giftCardName !== null && String(giftCardName).trim() !== '') {
+      formData.append('gift_card_name', String(giftCardName).trim());
+    }
     if (giftcardImage) {
       formData.append('giftcard_image', giftcardImage);
     }
     return apiClient.patch(`/gift-cards/update/${id}`, formData);
+  },
+
+  /**
+   * Update only the gift card name by ID
+   */
+  async updateGiftCardName(id, giftCardName) {
+    return apiClient.patch(`/gift-cards/update/${id}`, {
+      gift_card_name: String(giftCardName || '').trim()
+    });
   },
 
   /**
