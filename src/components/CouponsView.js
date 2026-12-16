@@ -385,13 +385,38 @@ const CouponsView = ({ triggerToast }) => {
 
   const handleDownloadSampleCouponExcel = () => {
     const sampleRows = [
-      ['Offer Name', 'Offer Type', 'Value (%)', 'Start Date', 'End Date', 'Store ID', 'Gift Card ID', 'Status', 'Description'],
-      ['Summer Sale 5%', 'Instant Discount', 5, '2026-12-15 00:00', '2027-01-31 23:59', '', '', 'Active', '5% instant discount on all gift cards'],
-      ['Store Cashback 3%', 'Cashback', 3, '2026-12-15 00:00', '2027-01-31 23:59', 1, '', 'Active', '3% cashback on Store 1']
+      ['Offer Name', 'Offer Type', 'Store ID (Optional)', 'Gift Card ID (Optional)', 'Percentage Value (%)', 'Start Date & Time', 'End Date & Time'],
+      ['Summer Sale 5%', 'Instant Discount', '', '', 5, '2026-12-16 00:00', '2027-01-31 23:59'],
+      ['Store Cashback 3%', 'Cashback', 9, '', 3, '2026-12-16 00:00', '2027-01-31 23:59'],
+      ['Card Special 2%', 'Instant Discount', 9, 12, 2, '2026-12-16 00:00', '2027-01-31 23:59']
     ];
     const worksheet = XLSX.utils.aoa_to_sheet(sampleRows);
+    worksheet['!cols'] = [
+      { wch: 24 },
+      { wch: 18 },
+      { wch: 20 },
+      { wch: 22 },
+      { wch: 22 },
+      { wch: 20 },
+      { wch: 20 }
+    ];
+
+    const instructionRows = [
+      ['Column', 'Required', 'Accepted Values / Format', 'Example'],
+      ['Offer Name', 'Yes', 'Text (max 255 chars)', 'Summer Sale 5%'],
+      ['Offer Type', 'Yes', '"Instant Discount" (or 1), "Cashback" (or 2)', 'Instant Discount'],
+      ['Store ID (Optional)', 'No', 'Numeric Store ID from Stores page (blank = All Stores)', '9'],
+      ['Gift Card ID (Optional)', 'No', 'Numeric Gift Card ID (blank = All Gift Cards)', '12'],
+      ['Percentage Value (%)', 'Yes', 'Number greater than 0 and up to 100', '5'],
+      ['Start Date & Time', 'Yes', 'YYYY-MM-DD HH:MM (or Excel date/time)', '2026-12-16 00:00'],
+      ['End Date & Time', 'Yes', 'YYYY-MM-DD HH:MM (must be after Start Date)', '2027-01-31 23:59']
+    ];
+    const instructionSheet = XLSX.utils.aoa_to_sheet(instructionRows);
+    instructionSheet['!cols'] = [{ wch: 24 }, { wch: 10 }, { wch: 52 }, { wch: 20 }];
+
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, 'Coupons');
+    XLSX.utils.book_append_sheet(workbook, instructionSheet, 'Instructions');
     XLSX.writeFile(workbook, 'coupons_sample.xlsx');
   };
 
@@ -426,13 +451,12 @@ const CouponsView = ({ triggerToast }) => {
 
       const nameCol = findCol(['offername', 'name', 'title', 'couponname']);
       const typeCol = findCol(['offertype', 'type']);
-      const valueCol = findCol(['value', 'valuepct', 'discount', 'percentage', 'percent']);
-      const startCol = findCol(['startdate', 'start', 'validfrom', 'from']);
-      const endCol = findCol(['enddate', 'end', 'validto', 'to', 'expiry']);
-      const storeCol = findCol(['storeid', 'store']);
-      const gcCol = findCol(['giftcardid', 'giftcard', 'voucherid']);
+      const storeCol = findCol(['storeid', 'storeidoptional', 'store', 'applytostore', 'applytostoreoptional']);
+      const gcCol = findCol(['giftcardid', 'giftcardidoptional', 'giftcard', 'voucherid', 'applytogiftcard', 'applytogiftcardoptional']);
+      const valueCol = findCol(['value', 'valuepct', 'percentagevalue', 'discount', 'percentage', 'percent']);
+      const startCol = findCol(['startdate', 'startdatetime', 'start', 'validfrom', 'from']);
+      const endCol = findCol(['enddate', 'enddatetime', 'end', 'validto', 'to', 'expiry']);
       const statusCol = findCol(['status']);
-      const descCol = findCol(['description', 'desc']);
 
       const hasHeader = nameCol !== -1 || typeCol !== -1 || valueCol !== -1;
       const dataRows = hasHeader ? nonEmptyRows.slice(1) : nonEmptyRows;
@@ -440,25 +464,23 @@ const CouponsView = ({ triggerToast }) => {
       const idx = {
         name: nameCol !== -1 ? nameCol : 0,
         type: typeCol !== -1 ? typeCol : 1,
-        value: valueCol !== -1 ? valueCol : 2,
-        start: startCol !== -1 ? startCol : 3,
-        end: endCol !== -1 ? endCol : 4,
-        store: storeCol !== -1 ? storeCol : 5,
-        gc: gcCol !== -1 ? gcCol : 6,
-        status: statusCol !== -1 ? statusCol : 7,
-        desc: descCol !== -1 ? descCol : 8,
+        store: storeCol !== -1 ? storeCol : 2,
+        gc: gcCol !== -1 ? gcCol : 3,
+        value: valueCol !== -1 ? valueCol : 4,
+        start: startCol !== -1 ? startCol : 5,
+        end: endCol !== -1 ? endCol : 6,
+        status: statusCol,
       };
 
       const parsed = dataRows.map((row) => {
         const offer_name = String(row[idx.name] ?? '').trim();
         const offer_type = parseOfferType(row[idx.type]);
+        const rawStore = idx.store !== -1 ? String(row[idx.store] ?? '').trim() : '';
+        const rawGc = idx.gc !== -1 ? String(row[idx.gc] ?? '').trim() : '';
         const value = Number(String(row[idx.value] ?? '').trim());
         const start_date = parseExcelDateToIso(row[idx.start]);
         const end_date = parseExcelDateToIso(row[idx.end]);
-        const rawStore = idx.store !== -1 ? String(row[idx.store] ?? '').trim() : '';
-        const rawGc = idx.gc !== -1 ? String(row[idx.gc] ?? '').trim() : '';
         const status = parseCouponStatus(idx.status !== -1 ? row[idx.status] : 'Active');
-        const description = idx.desc !== -1 ? String(row[idx.desc] ?? '').trim() : '';
 
         return {
           offer_name,
@@ -471,7 +493,6 @@ const CouponsView = ({ triggerToast }) => {
           rawStore,
           rawGc,
           status,
-          description,
         };
       }).filter((item) => item.offer_name || item.value || item.start_date || item.end_date);
 
@@ -1168,7 +1189,7 @@ const CouponsView = ({ triggerToast }) => {
                 </div>
                 <div>
                   <h3 className="text-sm font-extrabold text-slate-900 tracking-tight">Bulk Import Coupons from Excel</h3>
-                  <p className="text-[11px] text-slate-500">Upload .xlsx, .xls, or .csv with Offer Name, Offer Type, Value (%), Start Date, End Date, etc.</p>
+                  <p className="text-[11px] text-slate-500">Upload .xlsx, .xls, or .csv with Offer Name, Offer Type, Store ID, Gift Card ID, Value (%), Start Date, and End Date.</p>
                 </div>
               </div>
               <button
