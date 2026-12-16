@@ -1207,7 +1207,7 @@ const CouponsView = ({ triggerToast }) => {
                 <>
                   <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 border border-slate-200/80 rounded-xl p-3.5">
                     <div className="text-xs text-slate-600">
-                      <span className="font-bold text-slate-800">Need the template?</span> Download sample columns and fill your coupons.
+                      <span className="font-bold text-slate-800">Need the template?</span> Download sample (check the <span className="font-bold text-[#6D28D9]">Instructions</span> tab at the bottom of the Excel file).
                     </div>
                     <button
                       type="button"
@@ -1217,6 +1217,16 @@ const CouponsView = ({ triggerToast }) => {
                       <Download className="w-3.5 h-3.5" />
                       Download Sample
                     </button>
+                  </div>
+
+                  <div className="bg-purple-50/40 border border-purple-100 rounded-xl p-3.5 text-[11px] text-slate-600 space-y-1">
+                    <p className="font-bold text-[#6D28D9]">Excel Column Guide (in order):</p>
+                    <p><span className="font-semibold text-slate-800">1. Offer Name *</span> — e.g. Summer Sale 5%</p>
+                    <p><span className="font-semibold text-slate-800">2. Offer Type *</span> — <code className="bg-white px-1 rounded">Instant Discount</code> (or <code className="bg-white px-1 rounded">1</code>) / <code className="bg-white px-1 rounded">Cashback</code> (or <code className="bg-white px-1 rounded">2</code>)</p>
+                    <p><span className="font-semibold text-slate-800">3. Store ID (Optional)</span> — Numeric Store ID (leave blank for All Stores)</p>
+                    <p><span className="font-semibold text-slate-800">4. Gift Card ID (Optional)</span> — Numeric Gift Card ID (leave blank for All Gift Cards)</p>
+                    <p><span className="font-semibold text-slate-800">5. Percentage Value (%) *</span> — Number from <code className="bg-white px-1 rounded">1</code> to <code className="bg-white px-1 rounded">100</code></p>
+                    <p><span className="font-semibold text-slate-800">6. Start Date & Time *</span> & <span className="font-semibold text-slate-800">7. End Date & Time *</span> — e.g. <code className="bg-white px-1 rounded">2026-12-16 00:00</code></p>
                   </div>
 
                   <label className="flex flex-col items-center justify-center gap-2 border-2 border-dashed border-slate-200 hover:border-[#8B5CF6] rounded-2xl p-6 bg-slate-50/60 cursor-pointer transition-all">
