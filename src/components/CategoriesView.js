@@ -94,6 +94,7 @@ const CategoriesView = ({ triggerToast }) => {
             created: formatDateTime(cat.created_at),
           };
         });
+        mappedCategories.sort((a, b) => (a.name || '').localeCompare(b.name || '', undefined, { sensitivity: 'base' }));
         setCategories(mappedCategories);
       }
     } catch (error) {

@@ -86,6 +86,51 @@ const initialStores = [
   { id: 4, name: 'Nykaa', cashback: '3.5%', status: 'Live' },
 ];
 
+// Route mapping so every admin section has its own URL path and survives page refresh
+const TAB_TO_PATH = {
+  dashboard: '/dashboard',
+  orders: '/orders',
+  'sell-requests': '/sell-requests',
+  users: '/users',
+  'sub-admins': '/sub-admins',
+  disputes: '/disputes',
+  'woohoo-sync': '/woohoo-sync',
+  categories: '/categories',
+  stores: '/stores',
+  'gift-card-catalog': '/giftcards',
+  banners: '/banners',
+  coupons: '/coupons',
+  wallets: '/wallets',
+  'cashback-earnings': '/cashback-earnings',
+  profile: '/profile',
+};
+
+const PATH_TO_TAB = {
+  '/': 'dashboard',
+  '/dashboard': 'dashboard',
+  '/orders': 'orders',
+  '/sell-requests': 'sell-requests',
+  '/users': 'users',
+  '/sub-admins': 'sub-admins',
+  '/disputes': 'disputes',
+  '/woohoo-sync': 'woohoo-sync',
+  '/categories': 'categories',
+  '/stores': 'stores',
+  '/giftcards': 'gift-card-catalog',
+  '/gift-cards': 'gift-card-catalog',
+  '/gift-card-catalog': 'gift-card-catalog',
+  '/banners': 'banners',
+  '/coupons': 'coupons',
+  '/wallets': 'wallets',
+  '/cashback-earnings': 'cashback-earnings',
+  '/profile': 'profile',
+};
+
+const getTabFromPathname = (pathname) => {
+  const clean = (pathname || '/').replace(/\/+$/, '').toLowerCase() || '/';
+  return PATH_TO_TAB[clean] || 'dashboard';
+};
+
 function App() {
   // Authentication status state
   const [isAuthenticated, setIsAuthenticated] = useState(authModel.isAuthenticated());
@@ -103,8 +148,27 @@ function App() {
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
-  // Navigation active tab state
-  const [activeTab, setActiveTab] = useState('dashboard');
+  // Navigation active tab state synced with URL pathname
+  const [activeTab, setActiveTab] = useState(() => getTabFromPathname(window.location.pathname));
+
+  const navigateToTab = (tabName) => {
+    setActiveTab(tabName);
+    const targetPath = TAB_TO_PATH[tabName] || '/dashboard';
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState({ tab: tabName }, '', targetPath);
+    }
+  };
+
+  useEffect(() => {
+    if (window.location.pathname === '/' || window.location.pathname === '') {
+      window.history.replaceState({ tab: 'dashboard' }, '', '/dashboard');
+    }
+    const handlePopState = () => {
+      setActiveTab(getTabFromPathname(window.location.pathname));
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
 
   // Collapsible sidebar state
   const [isCollapsed, setIsCollapsed] = useState(false);
@@ -335,7 +399,7 @@ function App() {
       <li key={tabName}>
         <button
           onClick={() => {
-            setActiveTab(tabName);
+            navigateToTab(tabName);
             setIsMobileSidebarOpen(false);
           }}
           className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg text-xs font-semibold transition-all duration-200 ${
@@ -508,7 +572,7 @@ function App() {
             {/* Notifications badge */}
             <div className="relative">
               <button
-                onClick={() => setActiveTab('sell-requests')}
+                onClick={() => navigateToTab('sell-requests')}
                 title="Pending Card Audits"
                 className="w-[38px] h-[38px] flex items-center justify-center bg-white border border-slate-200 rounded-lg text-slate-500 hover:text-red-500 hover:border-red-200 hover:bg-red-50 shadow-sm transition-all duration-200"
               >
@@ -543,7 +607,7 @@ function App() {
                     <button
                       onClick={() => {
                         setIsProfileMenuOpen(false);
-                        setActiveTab('profile');
+                        navigateToTab('profile');
                       }}
                       className="w-full text-left px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-[#0F172A] rounded-lg transition-colors"
                     >
@@ -552,7 +616,7 @@ function App() {
                     <button
                       onClick={() => {
                         setIsProfileMenuOpen(false);
-                        setActiveTab('profile');
+                        navigateToTab('profile');
                       }}
                       className="w-full text-left px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-[#0F172A] rounded-lg transition-colors"
                     >
