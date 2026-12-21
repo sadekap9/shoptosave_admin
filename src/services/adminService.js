@@ -355,14 +355,18 @@ export const subadminService = {
   /**
    * Add a new sub-admin
    */
-  async addSubAdmin(name, email, phone, password, status = 'Active') {
-    return apiClient.post('/sub-admin/add', {
+  async addSubAdmin(name, email, phone, password, status = 'Active', menuAccess = null) {
+    const payload = {
       name,
       email,
       phone,
       password,
       is_active: status === 'Active' ? 1 : 0
-    });
+    };
+    if (Array.isArray(menuAccess)) {
+      payload.menu_access = menuAccess;
+    }
+    return apiClient.post('/sub-admin/add', payload);
   },
 
   /**

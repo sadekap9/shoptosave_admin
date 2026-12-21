@@ -181,7 +181,8 @@ const SubAdminsView = ({ triggerToast }) => {
         subEmail.trim(),
         subPhone.trim(),
         subPassword.trim(),
-        subStatus
+        subStatus,
+        subMenuAccess
       );
 
       if (response && response.success) {
