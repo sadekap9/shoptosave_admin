@@ -519,9 +519,21 @@ const SubAdminsView = ({ triggerToast }) => {
 
                 {/* Permissions matrix */}
                 <div className="flex flex-col gap-2">
-                  <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
-                    Menu Access Permissions
-                  </span>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                      Menu Access Permissions
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const allIds = ADMIN_MENUS.map((m) => m.id);
+                        setSubMenuAccess(subMenuAccess.length === allIds.length ? [] : allIds);
+                      }}
+                      className="text-[11px] font-bold text-primary hover:underline"
+                    >
+                      {subMenuAccess.length === ADMIN_MENUS.length ? 'Deselect All' : 'Select All'}
+                    </button>
+                  </div>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                     {ADMIN_MENUS.map((menu) => {
                       const isChecked = subMenuAccess.includes(menu.id);
@@ -685,9 +697,21 @@ const SubAdminsView = ({ triggerToast }) => {
 
                 {/* Permissions matrix */}
                 <div className="flex flex-col gap-2">
-                  <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
-                    Menu Access Permissions
-                  </span>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                      Menu Access Permissions
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const allIds = ADMIN_MENUS.map((m) => m.id);
+                        setEditMenuAccess(editMenuAccess.length === allIds.length ? [] : allIds);
+                      }}
+                      className="text-[11px] font-bold text-[#8B5CF6] hover:underline"
+                    >
+                      {editMenuAccess.length === ADMIN_MENUS.length ? 'Deselect All' : 'Select All'}
+                    </button>
+                  </div>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                     {ADMIN_MENUS.map((menu) => {
                       const isChecked = editMenuAccess.includes(menu.id);
