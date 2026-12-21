@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { subadminService } from '../services/adminService';
+import { ADMIN_MENUS, normalizeMenuId, getMenuLabel } from '../constants/constant';
 import {
   Search,
   Plus,
@@ -48,53 +49,6 @@ const formatDateTime = (isoString) => {
   }
 };
 
-const MENU_ACCESS_STORAGE_KEY = 's2s_subadmin_menu_access';
-
-const getStoredMenuAccess = () => {
-  try {
-    const data = localStorage.getItem(MENU_ACCESS_STORAGE_KEY);
-    return data ? JSON.parse(data) : {};
-  } catch (e) {
-    console.error('Failed to parse sub-admin menu access:', e);
-    return {};
-  }
-};
-
-const saveStoredMenuAccess = (email, menus) => {
-  if (!email) return;
-  try {
-    const data = getStoredMenuAccess();
-    data[String(email).toLowerCase()] = menus;
-    localStorage.setItem(MENU_ACCESS_STORAGE_KEY, JSON.stringify(data));
-  } catch (e) {
-    console.error('Failed to save sub-admin menu access:', e);
-  }
-};
-
-const deleteStoredMenuAccess = (email) => {
-  if (!email) return;
-  try {
-    const data = getStoredMenuAccess();
-    delete data[String(email).toLowerCase()];
-    localStorage.setItem(MENU_ACCESS_STORAGE_KEY, JSON.stringify(data));
-  } catch (e) {
-    console.error('Failed to delete sub-admin menu access:', e);
-  }
-};
-
-const availableMenus = [
-  'Dashboard',
-  'User Accounts',
-  'Gift Cards',
-  'Categories',
-  'Redeem Orders',
-  'Sell Requests',
-  'Sync Woohoo',
-  'Partner Stores',
-  'Earnings Ledger',
-  'System Wallets',
-];
-
 let lastFetchTime = 0;
 
 const SubAdminsView = ({ triggerToast }) => {
@@ -109,17 +63,17 @@ const SubAdminsView = ({ triggerToast }) => {
     try {
       const response = await subadminService.getSubAdmins();
       if (response && response.success && response.result && response.result.data) {
-        const storedAccess = getStoredMenuAccess();
         const mappedSubAdmins = response.result.data.map((sub) => {
-          const emailKey = String(sub.email || '').toLowerCase();
-          const menuAccess = (emailKey && storedAccess[emailKey]) || ['Dashboard'];
+          const rawAccess = Array.isArray(sub.menu_access) && sub.menu_access.length > 0
+            ? sub.menu_access.map(normalizeMenuId).filter(Boolean)
+            : [1];
           return {
             id: `SADM-${String(sub.id).padStart(3, '0')}`,
             dbId: sub.id,
             name: sub.name || '',
             email: sub.email || '',
             phone: sub.phone || '',
-            menuAccess: menuAccess,
+            menuAccess: rawAccess,
             status: (sub.is_active !== undefined ? sub.is_active === 1 : sub.status === 1) ? 'Active' : 'Inactive',
             created: formatDateTime(sub.createdAt || sub.created_at),
           };
@@ -156,7 +110,7 @@ const SubAdminsView = ({ triggerToast }) => {
   const [subEmail, setSubEmail] = useState('');
   const [subPhone, setSubPhone] = useState('');
   const [subPassword, setSubPassword] = useState('');
-  const [subMenuAccess, setSubMenuAccess] = useState(['Dashboard']);
+  const [subMenuAccess, setSubMenuAccess] = useState([1]);
   const [subStatus, setSubStatus] = useState('Active');
 
   // Form input states (Edit)
@@ -186,9 +140,6 @@ const SubAdminsView = ({ triggerToast }) => {
       );
 
       if (response && response.success) {
-        // Save menu access to localStorage mapped by email
-        saveStoredMenuAccess(subEmail.trim(), subMenuAccess);
-
         triggerToast(`Sub-Admin account for "${subName.trim()}" created successfully!`, 'success');
 
         // Reset fields & close
@@ -196,7 +147,7 @@ const SubAdminsView = ({ triggerToast }) => {
         setSubEmail('');
         setSubPhone('');
         setSubPassword('');
-        setSubMenuAccess(['Dashboard']);
+        setSubMenuAccess([1]);
         setSubStatus('Active');
         setShowPassword(false);
         setOpenAddDialog(false);
@@ -218,7 +169,7 @@ const SubAdminsView = ({ triggerToast }) => {
     setEditEmail(sub.email || '');
     setEditPhone(sub.phone || '');
     setEditPassword(''); // Blank initially, only updated if typed
-    setEditMenuAccess(sub.menuAccess || []);
+    setEditMenuAccess((sub.menuAccess || [1]).map(normalizeMenuId).filter(Boolean));
     setEditStatus(sub.status);
     setShowPassword(false);
     setOpenEditDialog(true);
@@ -239,17 +190,11 @@ const SubAdminsView = ({ triggerToast }) => {
         editEmail.trim(),
         editPhone.trim(),
         editPassword.trim(),
-        editStatus
+        editStatus,
+        editMenuAccess
       );
 
       if (response && response.success) {
-        // If email has changed, we should clean up the old email storage
-        if (String(selectedSub.email || '').toLowerCase() !== editEmail.trim().toLowerCase()) {
-          deleteStoredMenuAccess(selectedSub.email);
-        }
-        // Save menu access to localStorage mapped by email
-        saveStoredMenuAccess(editEmail.trim(), editMenuAccess);
-
         if (editPassword.trim()) {
           triggerToast(`Account for "${editName}" updated successfully (including password)!`, 'success');
         } else {
@@ -278,9 +223,6 @@ const SubAdminsView = ({ triggerToast }) => {
         const dbId = selectedSub.dbId;
         const response = await subadminService.deleteSubAdmin(dbId);
         if (response && response.success) {
-          // Delete menu access mapping from localStorage
-          deleteStoredMenuAccess(selectedSub.email);
-
           triggerToast(`Sub-Admin account for "${selectedSub.name || selectedSub.email || selectedSub.id}" has been deleted.`, 'error');
           setOpenDeleteDialog(false);
           // Refresh list
@@ -302,7 +244,7 @@ const SubAdminsView = ({ triggerToast }) => {
       String(sub.email ?? '').toLowerCase().includes(query) ||
       String(sub.id ?? '').toLowerCase().includes(query);
     const matchesStatus = statusFilter === 'All' || sub.status === statusFilter;
-    const matchesMenu = menuFilter === 'All' || (sub.menuAccess && sub.menuAccess.includes(menuFilter));
+    const matchesMenu = menuFilter === 'All' || (sub.menuAccess && sub.menuAccess.includes(Number(menuFilter)));
 
     return matchesSearch && matchesStatus && matchesMenu;
   });
@@ -359,9 +301,9 @@ const SubAdminsView = ({ triggerToast }) => {
               className="w-full sm:w-44 px-3 py-2 text-xs rounded-xl border border-slate-200 bg-[#F8FAFC] focus:bg-white focus:border-primary outline-none transition-all text-slate-700 font-semibold"
             >
               <option value="All">All Menus</option>
-              {availableMenus.map((menu) => (
-                <option key={menu} value={menu}>
-                  {menu}
+              {ADMIN_MENUS.map((menu) => (
+                <option key={menu.id} value={menu.id}>
+                  {menu.label} (ID: {menu.id})
                 </option>
               ))}
             </select>
@@ -442,12 +384,12 @@ const SubAdminsView = ({ triggerToast }) => {
                       </td>
                       <td className="px-6 py-4">
                         <div className="flex flex-wrap gap-1 max-w-[280px]">
-                          {sub.menuAccess && sub.menuAccess.map((menu) => (
+                          {sub.menuAccess && sub.menuAccess.map((menuId) => (
                             <span
-                              key={menu}
+                              key={menuId}
                               className="px-2 py-0.5 text-[9px] font-bold rounded-md bg-primary/10 text-primary border border-primary/5 whitespace-nowrap"
                             >
-                              {menu}
+                              {getMenuLabel(menuId)}
                             </span>
                           ))}
                         </div>
@@ -581,16 +523,16 @@ const SubAdminsView = ({ triggerToast }) => {
                     Menu Access Permissions
                   </span>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                    {availableMenus.map((menu) => {
-                      const isChecked = subMenuAccess.includes(menu);
+                    {ADMIN_MENUS.map((menu) => {
+                      const isChecked = subMenuAccess.includes(menu.id);
                       return (
                         <div
-                          key={menu}
+                          key={menu.id}
                           onClick={() => {
                             if (isChecked) {
-                              setSubMenuAccess(subMenuAccess.filter((m) => m !== menu));
+                              setSubMenuAccess(subMenuAccess.filter((m) => m !== menu.id));
                             } else {
-                              setSubMenuAccess([...subMenuAccess, menu]);
+                              setSubMenuAccess([...subMenuAccess, menu.id]);
                             }
                           }}
                           className={`p-2.5 rounded-lg border flex items-center gap-2 cursor-pointer transition-all select-none ${
@@ -605,7 +547,7 @@ const SubAdminsView = ({ triggerToast }) => {
                             readOnly
                             className="h-3.5 w-3.5 text-primary border-slate-300 rounded focus:ring-primary pointer-events-none"
                           />
-                          <span className="text-xs font-semibold leading-none">{menu}</span>
+                          <span className="text-xs font-semibold leading-none">{menu.label}</span>
                         </div>
                       );
                     })}
@@ -747,16 +689,16 @@ const SubAdminsView = ({ triggerToast }) => {
                     Menu Access Permissions
                   </span>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                    {availableMenus.map((menu) => {
-                      const isChecked = editMenuAccess.includes(menu);
+                    {ADMIN_MENUS.map((menu) => {
+                      const isChecked = editMenuAccess.includes(menu.id);
                       return (
                         <div
-                          key={menu}
+                          key={menu.id}
                           onClick={() => {
                             if (isChecked) {
-                              setEditMenuAccess(editMenuAccess.filter((m) => m !== menu));
+                              setEditMenuAccess(editMenuAccess.filter((m) => m !== menu.id));
                             } else {
-                              setEditMenuAccess([...editMenuAccess, menu]);
+                              setEditMenuAccess([...editMenuAccess, menu.id]);
                             }
                           }}
                           className={`p-2.5 rounded-lg border flex items-center gap-2 cursor-pointer transition-all select-none ${
@@ -771,7 +713,7 @@ const SubAdminsView = ({ triggerToast }) => {
                             readOnly
                             className="h-3.5 w-3.5 text-[#8B5CF6] border-slate-300 rounded focus:ring-[#8B5CF6] pointer-events-none"
                           />
-                          <span className="text-xs font-semibold leading-none">{menu}</span>
+                          <span className="text-xs font-semibold leading-none">{menu.label}</span>
                         </div>
                       );
                     })}

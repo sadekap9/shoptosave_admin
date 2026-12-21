@@ -40,6 +40,7 @@ import DisputesView from './components/DisputesView';
 
 // Services & Models import
 import authModel from './models/authModel';
+import { hasMenuAccess } from './constants/constant';
 
 // Initial Mock Orders
 const initialOrders = [
@@ -308,6 +309,15 @@ function App() {
 
   // Content switcher
   const renderContent = () => {
+    const currentUser = authModel.getUser();
+    if (!hasMenuAccess(currentUser, activeTab)) {
+      return (
+        <div className="bg-white p-8 rounded-2xl border border-slate-200/80 text-center max-w-md mx-auto mt-12">
+          <h3 className="text-base font-extrabold text-slate-900 mb-1">Access Denied</h3>
+          <p className="text-xs text-slate-500">You do not have permission to access this menu.</p>
+        </div>
+      );
+    }
     switch (activeTab) {
       case 'dashboard':
         return (
@@ -394,6 +404,9 @@ function App() {
   }
 
   const renderNavItem = (tabName, label, IconComponent, badgeContent, badgeClass = 'bg-primary-light text-primary') => {
+    if (!hasMenuAccess(authModel.getUser(), tabName)) {
+      return null;
+    }
     const isSelected = activeTab === tabName;
     return (
       <li key={tabName}>

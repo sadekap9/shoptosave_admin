@@ -372,7 +372,7 @@ export const subadminService = {
   /**
    * Update sub-admin details
    */
-  async updateSubAdmin(id, name, email, phone, password, status) {
+  async updateSubAdmin(id, name, email, phone, password, status, menuAccess = null) {
     const payload = {
       name,
       email,
@@ -381,6 +381,9 @@ export const subadminService = {
     };
     if (password && password.trim() !== '') {
       payload.password = password;
+    }
+    if (Array.isArray(menuAccess)) {
+      payload.menu_access = menuAccess;
     }
     return apiClient.patch(`/sub-admin/update/${id}`, payload);
   },
