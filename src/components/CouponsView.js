@@ -169,6 +169,11 @@ const CouponsView = ({ triggerToast }) => {
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
 
+  // Bulk selection & action state
+  const [selectedCouponIds, setSelectedCouponIds] = useState([]);
+  const [bulkActionLoading, setBulkActionLoading] = useState(false);
+  const [bulkDeleteConfirmOpen, setBulkDeleteConfirmOpen] = useState(false);
+
   // Bulk Excel import state
   const [openImportDialog, setOpenImportDialog] = useState(false);
   const [excelCoupons, setExcelCoupons] = useState([]);
@@ -185,6 +190,7 @@ const CouponsView = ({ triggerToast }) => {
 
   const fetchCoupons = async (pageNum = page, limitNum = rowsPerPage) => {
     setLoading(true);
+    setSelectedCouponIds([]);
     try {
       const response = await couponService.getCoupons(pageNum + 1, limitNum);
       if (response && response.success && response.result && response.result.data) {
@@ -371,6 +377,86 @@ const CouponsView = ({ triggerToast }) => {
         prev.map((c) => (c.id === coupon.id ? { ...c, status: coupon.status } : c))
       );
       triggerToast(error.message || 'Failed to update coupon status', 'error');
+    }
+  };
+
+  const toggleSelectCoupon = (couponId) => {
+    setSelectedCouponIds((prev) =>
+      prev.includes(couponId)
+        ? prev.filter((id) => id !== couponId)
+        : [...prev, couponId]
+    );
+  };
+
+  const handleSelectAllCoupons = () => {
+    const visibleIds = filteredCoupons.map((c) => c.id);
+    if (visibleIds.length === 0) return;
+    const allSelected = visibleIds.every((id) => selectedCouponIds.includes(id));
+    if (allSelected) {
+      setSelectedCouponIds((prev) => prev.filter((id) => !visibleIds.includes(id)));
+    } else {
+      setSelectedCouponIds((prev) => Array.from(new Set([...prev, ...visibleIds])));
+    }
+  };
+
+  const handleBulkStatusChange = async (newStatus) => {
+    if (selectedCouponIds.length === 0 || bulkActionLoading) return;
+    setBulkActionLoading(true);
+    try {
+      const results = await Promise.allSettled(
+        selectedCouponIds.map((id) => couponService.updateCouponStatus(id, newStatus))
+      );
+      const succeeded = results.filter(
+        (r) => r.status === 'fulfilled' && r.value?.success !== false
+      ).length;
+      const failed = results.length - succeeded;
+      const statusLabel = newStatus === 1 ? 'Active' : 'Inactive';
+
+      if (failed === 0) {
+        triggerToast(`${succeeded} coupon(s) marked as ${statusLabel}`, 'success');
+      } else if (succeeded > 0) {
+        triggerToast(
+          `${succeeded} coupon(s) marked as ${statusLabel}, ${failed} failed`,
+          'info'
+        );
+      } else {
+        triggerToast(`Failed to update status for selected coupons`, 'error');
+      }
+      setSelectedCouponIds([]);
+      fetchCoupons(page, rowsPerPage);
+    } catch (error) {
+      triggerToast(error.message || 'Bulk status update failed', 'error');
+    } finally {
+      setBulkActionLoading(false);
+    }
+  };
+
+  const handleBulkDeleteConfirm = async () => {
+    if (selectedCouponIds.length === 0 || bulkActionLoading) return;
+    setBulkActionLoading(true);
+    try {
+      const results = await Promise.allSettled(
+        selectedCouponIds.map((id) => couponService.deleteCoupon(id))
+      );
+      const succeeded = results.filter(
+        (r) => r.status === 'fulfilled' && r.value?.success !== false
+      ).length;
+      const failed = results.length - succeeded;
+
+      if (failed === 0) {
+        triggerToast(`${succeeded} coupon(s) deleted successfully`, 'success');
+      } else if (succeeded > 0) {
+        triggerToast(`${succeeded} coupon(s) deleted, ${failed} failed`, 'info');
+      } else {
+        triggerToast('Failed to delete selected coupons', 'error');
+      }
+      setBulkDeleteConfirmOpen(false);
+      setSelectedCouponIds([]);
+      fetchCoupons(page, rowsPerPage);
+    } catch (error) {
+      triggerToast(error.message || 'Bulk delete failed', 'error');
+    } finally {
+      setBulkActionLoading(false);
     }
   };
 
@@ -736,7 +822,26 @@ const CouponsView = ({ triggerToast }) => {
                 />
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {filteredCoupons.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleSelectAllCoupons}
+                    disabled={bulkActionLoading}
+                    className={`px-3.5 py-2.5 text-[11px] rounded-xl border font-bold transition-all duration-200 cursor-pointer disabled:opacity-50 ${
+                      filteredCoupons.length > 0 &&
+                      filteredCoupons.every((c) => selectedCouponIds.includes(c.id))
+                        ? 'border-[#8B5CF6] bg-violet-50 text-[#6D28D9]'
+                        : 'border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700'
+                    }`}
+                  >
+                    {filteredCoupons.length > 0 &&
+                    filteredCoupons.every((c) => selectedCouponIds.includes(c.id))
+                      ? 'Deselect All'
+                      : 'Select All'}
+                  </button>
+                )}
+
                 <div className="flex items-center gap-1.5 text-slate-400">
                   <Filter className="w-3.5 h-3.5" />
                 </div>
@@ -752,12 +857,74 @@ const CouponsView = ({ triggerToast }) => {
               </div>
             </div>
 
+            {/* Bulk Action Bar */}
+            {selectedCouponIds.length > 0 && (
+              <div className="px-6 py-3 bg-violet-50/70 border-b border-violet-100 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex items-center justify-center px-2.5 py-1 rounded-lg bg-[#6D28D9] text-white text-[11px] font-extrabold">
+                    {selectedCouponIds.length}
+                  </span>
+                  <span className="text-[11px] font-bold text-slate-700">
+                    coupon{selectedCouponIds.length > 1 ? 's' : ''} selected
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={bulkActionLoading}
+                    onClick={() => handleBulkStatusChange(1)}
+                    className="px-3 py-1.5 text-[11px] font-bold rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition-all disabled:opacity-50"
+                  >
+                    Make Active
+                  </button>
+                  <button
+                    type="button"
+                    disabled={bulkActionLoading}
+                    onClick={() => handleBulkStatusChange(0)}
+                    className="px-3 py-1.5 text-[11px] font-bold rounded-lg bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-100 transition-all disabled:opacity-50"
+                  >
+                    Make Inactive
+                  </button>
+                  <button
+                    type="button"
+                    disabled={bulkActionLoading}
+                    onClick={() => setBulkDeleteConfirmOpen(true)}
+                    className="px-3 py-1.5 text-[11px] font-bold rounded-lg bg-red-50 text-red-600 border border-red-200 hover:bg-red-100 transition-all flex items-center gap-1 disabled:opacity-50"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Delete Selected
+                  </button>
+                  <button
+                    type="button"
+                    disabled={bulkActionLoading}
+                    onClick={() => setSelectedCouponIds([])}
+                    className="px-3 py-1.5 text-[11px] font-bold rounded-lg text-slate-500 hover:text-slate-800 hover:bg-white transition-all disabled:opacity-50"
+                  >
+                    Clear
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Table */}
             <div className="overflow-x-auto w-full">
               <table className="min-w-full text-left">
                 <thead>
                   <tr className="bg-slate-50/80 border-b border-slate-100">
-                    <th className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider px-5 py-3.5 pl-6">ID</th>
+                    <th className="px-4 py-3.5 pl-6 w-10">
+                      <input
+                        type="checkbox"
+                        aria-label="Select all visible coupons"
+                        checked={
+                          filteredCoupons.length > 0 &&
+                          filteredCoupons.every((c) => selectedCouponIds.includes(c.id))
+                        }
+                        onChange={handleSelectAllCoupons}
+                        disabled={filteredCoupons.length === 0 || bulkActionLoading}
+                        className="w-4 h-4 rounded border-slate-300 text-[#6D28D9] focus:ring-[#8B5CF6] cursor-pointer accent-[#6D28D9]"
+                      />
+                    </th>
+                    <th className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider px-5 py-3.5">ID</th>
                     <th className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider px-5 py-3.5">Offer Name</th>
                     <th className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider px-5 py-3.5">Store</th>
                     <th className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider px-5 py-3.5">Type</th>
@@ -770,7 +937,7 @@ const CouponsView = ({ triggerToast }) => {
                 <tbody className="divide-y divide-slate-100/80">
                   {loading ? (
                     <tr>
-                      <td colSpan={8} className="py-16 text-center bg-white">
+                      <td colSpan={9} className="py-16 text-center bg-white">
                         <div className="flex flex-col items-center gap-3">
                           <div className="w-10 h-10 rounded-full border-[3px] border-slate-200 border-t-[#8B5CF6] animate-spin" />
                           <span className="text-[11px] font-semibold text-slate-400">Loading coupons...</span>
@@ -779,7 +946,7 @@ const CouponsView = ({ triggerToast }) => {
                     </tr>
                   ) : filteredCoupons.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="py-20 text-center bg-white">
+                      <td colSpan={9} className="py-20 text-center bg-white">
                         <div className="flex flex-col items-center gap-3">
                           <div className="w-14 h-14 rounded-2xl bg-slate-100 flex items-center justify-center">
                             <Tag className="w-7 h-7 text-slate-300" />
@@ -794,14 +961,29 @@ const CouponsView = ({ triggerToast }) => {
                   ) : (
                     filteredCoupons.map((coupon) => {
                       const isLive = coupon.status === 1;
+                      const isSelected = selectedCouponIds.includes(coupon.id);
                       const valNum = parseFloat(coupon.value || 0).toFixed(2);
                       return (
                         <tr
                           key={coupon.id}
-                          className="hover:bg-violet-50/30 transition-colors duration-150 group"
+                          className={`hover:bg-violet-50/30 transition-colors duration-150 group ${
+                            isSelected ? 'bg-violet-50/40' : ''
+                          }`}
                         >
+                          {/* Checkbox */}
+                          <td className="px-4 py-4 pl-6 whitespace-nowrap">
+                            <input
+                              type="checkbox"
+                              aria-label={`Select coupon ${coupon.offer_name || coupon.title || coupon.id}`}
+                              checked={isSelected}
+                              onChange={() => toggleSelectCoupon(coupon.id)}
+                              disabled={bulkActionLoading}
+                              className="w-4 h-4 rounded border-slate-300 text-[#6D28D9] focus:ring-[#8B5CF6] cursor-pointer accent-[#6D28D9]"
+                            />
+                          </td>
+
                           {/* ID */}
-                          <td className="px-5 py-4 pl-6 whitespace-nowrap">
+                          <td className="px-5 py-4 whitespace-nowrap">
                             <span className="text-[11px] font-bold text-slate-400">#{coupon.id}</span>
                           </td>
 
@@ -1387,6 +1569,44 @@ const CouponsView = ({ triggerToast }) => {
                   <div className="w-3 h-3 rounded-full border-2 border-white/30 border-t-white animate-spin" />
                 )}
                 {deleting ? 'Deleting...' : 'Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* BULK DELETE CONFIRM DIALOG */}
+      {bulkDeleteConfirmOpen && (
+        <div className="fixed inset-0 z-[1500] flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[3px]">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-sm overflow-hidden animate-fadeIn">
+            <div className="pt-6 px-6 pb-3 flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-red-50 flex items-center justify-center flex-shrink-0 border border-red-100">
+                <Trash2 className="w-5 h-5 text-red-500" />
+              </div>
+              <div>
+                <h3 className="text-sm font-extrabold text-slate-900 tracking-tight">Delete Selected Coupons</h3>
+                <p className="text-[11px] text-slate-500 leading-relaxed mt-1">
+                  Are you sure you want to delete <strong className="text-slate-700">{selectedCouponIds.length}</strong> selected coupon{selectedCouponIds.length > 1 ? 's' : ''}? This action cannot be undone.
+                </p>
+              </div>
+            </div>
+            <div className="px-6 py-4 bg-slate-50 border-t border-slate-100 flex justify-end gap-2">
+              <button
+                onClick={() => setBulkDeleteConfirmOpen(false)}
+                disabled={bulkActionLoading}
+                className="px-4 py-2 text-[11px] font-bold text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-all duration-200"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleBulkDeleteConfirm}
+                disabled={bulkActionLoading}
+                className="px-4 py-2 text-[11px] font-bold text-white bg-red-500 hover:bg-red-600 rounded-lg transition-all duration-200 shadow-md hover:shadow-lg flex items-center gap-1.5 disabled:opacity-60"
+              >
+                {bulkActionLoading && (
+                  <div className="w-3 h-3 rounded-full border-2 border-white/30 border-t-white animate-spin" />
+                )}
+                {bulkActionLoading ? 'Deleting...' : `Delete (${selectedCouponIds.length})`}
               </button>
             </div>
           </div>
